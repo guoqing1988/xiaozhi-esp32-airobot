@@ -841,7 +841,7 @@ void aiControl() {
 
 // 初始化串口、电机驱动、速度/舵机角度、PS2 手柄和蜂鸣器。
 void setup() {
-    Serial.begin(9600);                 // 先以 9600 启动(米思齐遗留)
+    Serial.begin(115200);               // 与上位机 ESP32 通信波特率
     // 注: RX 缓冲由文件顶部宏 SERIAL_RX_BUFFER_SIZE=256 控制(arduino:avr 1.8.8+ 无 setRxBufferSize API)
 
     mMotorDriver.begin(50);             // 电机驱动板初始化, PWM 频率 50Hz
@@ -863,7 +863,6 @@ void setup() {
     ps2Connect();                       // PS2 手柄引脚 13/11/10/12 (失败不致命: loop 里会定期重试)
     delay(300);
 
-    Serial.begin(115200);               // 与上位机 ESP32 通信波特率
     ps2_retry_ms_ = millis();           // 手柄重试计时基准
     reportPs2();                        // 上报手柄连接状态(网页「下位机指令记录」可见)
     servo1->writeServo(servo1Zero, 10);
