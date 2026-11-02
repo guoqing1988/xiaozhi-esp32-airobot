@@ -13,7 +13,7 @@
 # 若将来 esp_h264 在 P4 上被真正加载并自带该定义，Kconfig 会提示重复定义，
 # 届时删掉本段即可。
 config ESP_VIDEO_USE_CUSTOMIZED_ESP_H264_VERSION
-    bool
+    bool "Use customized esp_h264 version (ESP32-P4 only)"
     default n
 
 menu "Xiaozhi Assistant"
