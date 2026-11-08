@@ -15,12 +15,39 @@ Arduino 下位机固件，由上位机 ESP32（本板 `bread-compact-wifi-s3cam-
 
 ## 与 ESP32 连接
 
+> 完整接线图（电池 / Type-C 供电 / 分压电阻 / 信号）：**`wiring_esp32s3_uno.svg`**（本目录，`.png` 为位图预览）。
+
 | Arduino ←→ ESP32 | 说明 |
 |---|---|
-| **RX ← GPIO43** | ESP32 UART0 TX 发指令 |
-| **TX → GPIO44** | ESP32 UART0 RX（**双向回执**，需接线）|
+| **RX ← GPIO43** | ESP32 UART0 TX 发指令（**直连**，3.3V 可被 UNO 识别为高）|
+| **TX → GPIO44** | ESP32 UART0 RX（**双向回执**，需接线）；UNO TX 是 **5V**，**必须分压** |
 | GND | 共地 |
 | 波特率 | **115200** |
+
+### 电平：UNO TX (5V) → ESP32 RX 必须分压
+
+```
+UNO D1(TX) ──[ 5kΩ ]──┬── GPIO44 (ESP32 RX)
+                      │
+                  [ 10kΩ ]
+                      │
+                     GND
+```
+
+- 分压 = 5V × 10k ÷ (5k+10k) ≈ **3.3V**；**5kΩ 在上臂（靠 UNO TX）、10kΩ 在下臂（接 GND）**
+- 装反（10k 在上）= 1.67V，**不会烧但收不到数据**，是排错第一检查点
+- **只串一个电阻没用**：ESP32 输入高阻，串电阻不产生分压，仍会灌 5V（超 3.3V IO 的 3.6V 绝对最大值）
+- 反方向 `ESP32 GPIO43(3.3V) → UNO D0(RX)` 可直连（UNO 高电平门限约 3.0V）
+- 不想用电阻：买 **BSS138 / TXS0108E 电平转换模块**（5~10 元），效果相同
+
+### 供电：驱动板舵机口 V/G → ESP32 的 USB 口
+
+| 项目 | 做法 |
+|---|---|
+| 取电 | 驱动板**舵机接口**的 **V(5V) / G** |
+| 接到 ESP32 | **A-to-C 充电线剪掉 A 头**：**红→V、黑→G**，C 头插 ESP32 的 **USB 口**（标准 USB 供电，板载二极管可防反灌）。剪断的断头用热缩管绝缘 |
+| 电压校验 | ① 先不接 ESP32，量舵机口 **V–G = 5.0V**（跳线在电池档是 **7.4V，禁止接**）；② 上电后量 ESP32 **5V–GND ≥ 4.6V**（USB 口经二极管 0.2~0.4V 压降）|
+| 备选 | 杜邦线直连 V/G → ESP32 排针 **5V/GND**（无压降）。**不要同时插两根 USB**，两路 5V 并联会反灌 |
 
 > 命令以 **`@`** 开头（如 `@go-forward-3\n`），其余行（如 ESP32 日志）会被 Arduino 忽略。
 
@@ -235,7 +262,7 @@ arduino-cli upload -v -p COM5 --fqbn arduino:avr:uno main/boards/bread-compact-w
 
 ## 注意事项
 
-- **看日志 / 烧录 ESP32 时请先断开 Arduino 与 ESP32 的接线**（ESP32 板载 USB-UART 走 GPIO43/44，与 Arduino 共用会干扰）。
+- **看日志 / 烧录 ESP32 时请先断开 Arduino 与 ESP32 的接线**（ESP32 板载 USB-UART 走 GPIO43/44，与 Arduino 共用会干扰）；**上传本 Arduino 固件时同理**：UNO 只有 D0/D1 一组硬件串口，板上 CH340 与 ESP32 的 TX 会同时驱动 UNO 的 RX（抢线 → 上传失败），建议把两根信号线和供电 C 头都拔掉。注意：只拔信号线不影响调试 USB 供电，但**不要把两路 5V 同时怼到 ESP32**（排针 5V + USB 口）。
 - 程序只认 **`@` 开头** 且带 `\n` 结尾的行，其余（如 ESP32 日志）一律忽略。
 - 解析用**固定 `char` 缓冲**（不用 `String`），适合 UNO 2KB SRAM，抗内存碎片。
 - **点动命令必须显式停车**：`moveForward()` 等只做 `runMotors(方向, t)` + `delay(t)`，**自身不停车**，`handleCommand()` 的 `go-*`/`tj-*` 分支末尾必须 `stopMove(0)`。**不要**依赖 `handleGamepad()` 无手柄时每轮 `stopMove(10)` 的副作用——它只对“无按键”生效，且 `ps2_ready=false` 时已直接返回；一旦被删，AI 动作执行完电机会一直转（板级 README 踩坑 5）。

@@ -20,6 +20,11 @@
 | LCD 屏 | ST7789 240x240 (SPI) | 显示 |
 | 摄像头 | OV2640 | 视觉 |
 | TF 卡 | MicroSD（板载槽） | 本地歌曲存储 |
+| 下位机（选配） | Arduino UNO + Emakefun 电机驱动板 | 麦克纳姆轮/头部舵机控制，串口受本板控制 |
+| 分压电阻 | 5kΩ + 10kΩ（1/4W） | UNO TX 5V → ESP32 GPIO44 电平匹配（必需）|
+| 电池 | 2×18650（7.4~8.4V） | 驱动板供电；驱动板 5V 输出经 USB 口回供 ESP32 |
+
+> 下位机（Arduino）接法、供电与分压电阻见「[Arduino 下位机](#arduino-下位机mecanum-机器人)」章节，完整接线图：`arduino/MecanumRobot/wiring_esp32s3_uno.svg`。
 
 ## 开发板信息（ESP32-S3-CAM）
 
@@ -1159,12 +1164,40 @@ main/boards/bread-compact-wifi-s3cam-airobot/arduino/MecanumRobot/MecanumRobot.i
 - 蜂鸣器（A0，NewTone）
 
 ### 与 ESP32 连接
+
+> 接线图（电池 / 供电 / 分压电阻 / 信号全图）：**`arduino/MecanumRobot/wiring_esp32s3_uno.svg`**（同目录 `.png` 为位图预览）。
+
 | Arduino ←→ ESP32 | 说明 |
 |---|---|
-| **RX ← GPIO43** | ESP32 UART0 TX 发指令 |
-| **TX → GPIO44** | ESP32 UART0 RX（**双向回执**，需接线）|
+| **RX ← GPIO43** | ESP32 UART0 TX 发指令（**直连**，3.3V 可被 UNO 识别为高电平）|
+| **TX → GPIO44** | ESP32 UART0 RX（**双向回执**，需接线）；UNO TX 是 **5V**，**必须经 5kΩ/10kΩ 分压到 ≈3.3V** |
 | GND | 共地 |
 | 波特率 | **115200** |
+
+**电平（UNO TX 5V → ESP32 RX 只有 3.3V 耐受）**
+
+```
+UNO D1(TX) ──[ 5kΩ ]──┬── GPIO44 (ESP32 RX)
+                      │
+                  [ 10kΩ ]
+                      │
+                     GND
+```
+
+- 分压 = 5V × 10k ÷ (5k+10k) ≈ **3.3V**；**5kΩ 在上臂（靠 UNO TX）、10kΩ 在下臂（接 GND）**——装反只到 1.67V，不烧但收不到数据。
+- **只串一个电阻降不了压**：ESP32 输入是高阻，串电阻不产生分压，仍会灌 5V（靠内部 ESD 钳位硬扛，超 3.6V 绝对最大值）。必须两只电阻分压，或直接用 BSS138 / TXS0108E 电平转换模块。
+- 反方向 `ESP32 GPIO43(3.3V) → UNO D0(RX)` 可直连（UNO 高电平门限约 3.0V）。
+
+**供电（驱动板舵机口 V/G → ESP32 的 USB 口）**
+
+| 项目 | 做法 |
+|---|---|
+| 取电 | 驱动板**舵机接口**的 **V(5V) / G** |
+| 接到 ESP32 | 一根 **A-to-C 充电线剪掉 A 头**：**红→V、黑→G**，C 头插 ESP32 的 **USB 口**（等于标准 USB 供电，板载二极管可防反灌；剪断的断头必须热缩绝缘，防红黑短路）|
+| 电压校验 | ① 接线前量舵机口 **V–G = 5.0V**——「舵机电源选择」跳线若在电池档是 **7.4V，禁止接**，会烧板；② 上电后量 ESP32 **5V–GND ≥ 4.6V**（USB 口经二极管有 0.2~0.4V 压降）|
+| 备选 | 杜邦线直连 V/G → ESP32 排针 **5V/GND**（无压降）。**不要同时插两根 USB**（两路 5V 并联会反灌）|
+| 上传代码 | 拔掉供电 C 头 → 插电脑线。本板 GPIO19/20 已改作 LCD SPI，只剩 **USB-Serial 口**能烧录，而 CH340 占 **GPIO43/44**，所以**必须同时拔掉 D0/D1 两根信号线**，否则抢线 → 上传失败 / 串口乱 |
+| 电源余量 | 舵机与 ESP32 共用板载 5V；若一让舵机/电机动作就重启（brownout），在 ESP32 电源脚并 **470~1000µF**，或给 ESP32 单独一路 5V 降压模块（只共 GND）|
 
 > 命令以 **`@`** 开头（如 `@go-forward-3\n`），其余行（如 ESP32 日志）会被 Arduino 忽略。
 

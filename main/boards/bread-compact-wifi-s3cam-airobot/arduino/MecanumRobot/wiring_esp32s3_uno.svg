@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 920" width="1240" height="920"
+     font-family="Microsoft YaHei, PingFang SC, Hiragino Sans GB, sans-serif">
+  <defs>
+    <marker id="ar-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d93025"/>
+    </marker>
+    <marker id="ar-blk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#202124"/>
+    </marker>
+    <marker id="ar-blu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a73e8"/>
+    </marker>
+    <marker id="ar-org" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e37400"/>
+    </marker>
+  </defs>
+
+  <rect width="1240" height="920" fill="#ffffff"/>
+
+  <!-- 标题 -->
+  <text x="620" y="40" text-anchor="middle" font-size="24" font-weight="bold" fill="#202124">
+    ESP32-S3 ↔ Arduino UNO ↔ Emakefun 电机驱动板 接线图
+  </text>
+
+  <!-- ================= 电池盒 ================= -->
+  <rect x="60" y="60" width="180" height="80" rx="8" fill="#fff3cd" stroke="#b8860b" stroke-width="2"/>
+  <text x="150" y="92" text-anchor="middle" font-size="15" font-weight="bold" fill="#7a5b00">2×18650 电池盒</text>
+  <text x="150" y="116" text-anchor="middle" font-size="13" fill="#7a5b00">7.4 ~ 8.4V</text>
+
+  <line x1="100" y1="140" x2="100" y2="248" stroke="#d93025" stroke-width="3" marker-end="url(#ar-red)"/>
+  <line x1="170" y1="140" x2="170" y2="248" stroke="#202124" stroke-width="3" marker-end="url(#ar-blk)"/>
+  <text x="112" y="178" font-size="16" font-weight="bold" fill="#d93025">+</text>
+  <text x="182" y="178" font-size="16" font-weight="bold" fill="#202124">−</text>
+
+  <!-- ================= 驱动板 ================= -->
+  <rect x="60" y="250" width="380" height="190" rx="8" fill="#e8f0fe" stroke="#1a73e8" stroke-width="2"/>
+  <text x="250" y="282" text-anchor="middle" font-size="16" font-weight="bold" fill="#174ea6">Emakefun 电机驱动板</text>
+  <text x="250" y="303" text-anchor="middle" font-size="11" fill="#174ea6">插在 Arduino UNO 上 · 舵机电源跳线必须选 5V 档</text>
+  <text x="170" y="342" text-anchor="middle" font-size="12" fill="#174ea6">电源接线柱 (+) (−)</text>
+  <text x="170" y="366" text-anchor="middle" font-size="12" fill="#174ea6">电源开关 ON</text>
+  <text x="170" y="390" text-anchor="middle" font-size="12" fill="#174ea6">板载 DC-DC → 5V</text>
+
+  <line x1="400" y1="320" x2="440" y2="320" stroke="#d93025" stroke-width="3"/>
+  <text x="394" y="326" text-anchor="end" font-size="16" font-weight="bold" fill="#d93025">V</text>
+
+  <line x1="400" y1="370" x2="440" y2="370" stroke="#202124" stroke-width="3"/>
+  <text x="394" y="376" text-anchor="end" font-size="16" font-weight="bold" fill="#202124">G</text>
+
+  <line x1="400" y1="415" x2="440" y2="415" stroke="#9aa0a6" stroke-width="2" stroke-dasharray="4 3"/>
+  <text x="394" y="420" text-anchor="end" font-size="12" fill="#9aa0a6">S（不用）</text>
+
+  <!-- ================= 供电：Type-C 线 ================= -->
+  <text x="470" y="180" font-size="13" font-weight="bold" fill="#d93025">
+    供电：A-to-C 线剪掉 A 头 → 红线接 V、黑线接 G，C 头插 ESP32 的 USB 口
+  </text>
+  <text x="470" y="204" font-size="11" fill="#5f6368">
+    ① 剪断处热缩绝缘防短路　② 上电后量 ESP32 的 5V–GND ≥ 4.6V（板载二极管有 0.2~0.4V 压降）
+  </text>
+
+  <line x1="440" y1="320" x2="700" y2="320" stroke="#d93025" stroke-width="3"/>
+  <line x1="700" y1="320" x2="700" y2="224" stroke="#d93025" stroke-width="3"/>
+  <line x1="700" y1="224" x2="948" y2="224" stroke="#d93025" stroke-width="3" marker-end="url(#ar-red)"/>
+
+  <line x1="440" y1="370" x2="740" y2="370" stroke="#202124" stroke-width="3"/>
+  <line x1="740" y1="370" x2="740" y2="242" stroke="#202124" stroke-width="3"/>
+  <line x1="740" y1="242" x2="948" y2="242" stroke="#202124" stroke-width="3" marker-end="url(#ar-blk)"/>
+
+  <!-- Type-C 公头 + ESP32 母座 -->
+  <rect x="950" y="212" width="62" height="40" rx="7" fill="#d7dbe0" stroke="#5f6368" stroke-width="2"/>
+  <text x="981" y="238" text-anchor="middle" font-size="12" font-weight="bold" fill="#3c4043">USB-C</text>
+
+  <!-- ================= ESP32-S3 ================= -->
+  <rect x="800" y="250" width="360" height="510" rx="8" fill="#fce8e6" stroke="#c5221f" stroke-width="2"/>
+  <rect x="946" y="252" width="70" height="9" rx="2" fill="#5f6368"/>
+  <text x="980" y="292" text-anchor="middle" font-size="18" font-weight="bold" fill="#a50e0e">ESP32-S3</text>
+  <text x="980" y="314" text-anchor="middle" font-size="12" fill="#a50e0e">FREENOVE ESP32-S3 WROOM</text>
+  <text x="816" y="332" font-size="12" fill="#9aa0a6">5V（备选供电）</text>
+  <text x="816" y="380" font-size="13" fill="#a50e0e">GND</text>
+  <text x="816" y="566" font-size="13" fill="#a50e0e">GPIO43（TX）</text>
+  <text x="816" y="666" font-size="13" fill="#a50e0e">GPIO44（RX）</text>
+  <text x="980" y="704" text-anchor="middle" font-size="12" fill="#a50e0e">UART0 · 115200 · 8N1</text>
+
+  <!-- ESP32 GND 引出到公共地 -->
+  <line x1="800" y1="370" x2="770" y2="370" stroke="#202124" stroke-width="3"/>
+  <line x1="770" y1="370" x2="770" y2="410" stroke="#202124" stroke-width="3"/>
+  <line x1="752" y1="410" x2="788" y2="410" stroke="#202124" stroke-width="3"/>
+  <line x1="758" y1="417" x2="782" y2="417" stroke="#202124" stroke-width="3"/>
+  <line x1="764" y1="424" x2="776" y2="424" stroke="#202124" stroke-width="3"/>
+  <text x="770" y="444" text-anchor="middle" font-size="12" font-weight="bold" fill="#202124">GND</text>
+
+  <!-- 图例 -->
+  <text x="470" y="456" font-size="11" fill="#5f6368">⏚ = 公共地：图中所有 GND 符号必须连成同一个节点</text>
+  <text x="470" y="474" font-size="11" fill="#5f6368">备选供电：杜邦线 V→5V 排针、G→GND 排针（无压降）</text>
+
+  <!-- ================= Arduino UNO ================= -->
+  <rect x="60" y="490" width="380" height="300" rx="8" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="250" y="520" text-anchor="middle" font-size="17" font-weight="bold" fill="#0d652d">Arduino UNO</text>
+  <text x="250" y="542" text-anchor="middle" font-size="11" fill="#0d652d">Emakefun 驱动板插在它上面</text>
+  <text x="250" y="586" text-anchor="middle" font-size="12" fill="#0d652d">D0 / D1 空闲，本项目未占用</text>
+  <text x="250" y="610" text-anchor="middle" font-size="12" fill="#0d652d">巡线 S1~S4 → D7 / D4 / D3 / D2</text>
+  <text x="250" y="634" text-anchor="middle" font-size="12" fill="#0d652d">PS2 手柄 → D13 / D11 / D10 / D12</text>
+
+  <line x1="400" y1="560" x2="440" y2="560" stroke="#1a73e8" stroke-width="3"/>
+  <text x="394" y="566" text-anchor="end" font-size="14" font-weight="bold" fill="#1a73e8">D0（RX）</text>
+
+  <line x1="400" y1="660" x2="440" y2="660" stroke="#e37400" stroke-width="3"/>
+  <text x="394" y="666" text-anchor="end" font-size="14" font-weight="bold" fill="#e37400">D1（TX）</text>
+
+  <line x1="250" y1="790" x2="250" y2="815" stroke="#202124" stroke-width="3"/>
+  <line x1="232" y1="815" x2="268" y2="815" stroke="#202124" stroke-width="3"/>
+  <line x1="238" y1="822" x2="262" y2="822" stroke="#202124" stroke-width="3"/>
+  <line x1="244" y1="829" x2="256" y2="829" stroke="#202124" stroke-width="3"/>
+  <text x="274" y="822" font-size="12" fill="#202124">GND（同一块地）</text>
+
+  <!-- 信号：ESP32 TX → UNO RX -->
+  <line x1="800" y1="560" x2="440" y2="560" stroke="#1a73e8" stroke-width="3" marker-end="url(#ar-blu)"/>
+  <text x="620" y="545" text-anchor="middle" font-size="12" fill="#1a73e8">
+    ESP32 GPIO43（TX）→ UNO D0（RX）· 直连，3.3V 可识别
+  </text>
+
+  <!-- 信号：UNO TX → 5kΩ → 节点 → ESP32 RX -->
+  <line x1="440" y1="660" x2="518" y2="660" stroke="#e37400" stroke-width="3"/>
+  <rect x="518" y="646" width="84" height="28" rx="3" fill="#ffffff" stroke="#e37400" stroke-width="3"/>
+  <text x="560" y="666" text-anchor="middle" font-size="14" font-weight="bold" fill="#b45309">5kΩ</text>
+  <line x1="602" y1="660" x2="660" y2="660" stroke="#e37400" stroke-width="3"/>
+  <circle cx="660" cy="660" r="5" fill="#e37400"/>
+  <line x1="660" y1="660" x2="800" y2="660" stroke="#e37400" stroke-width="3" marker-end="url(#ar-org)"/>
+  <text x="470" y="600" font-size="11" fill="#5f6368">分压后 ≈ 3.3V（5V × 10k ÷ 15k）</text>
+  <text x="470" y="622" font-size="11" fill="#5f6368">上臂 5kΩ（靠 UNO TX）· 下臂 10kΩ（接 GND）</text>
+
+  <!-- 10kΩ 下臂到地 -->
+  <line x1="660" y1="660" x2="660" y2="690" stroke="#e37400" stroke-width="3"/>
+  <rect x="646" y="690" width="28" height="80" rx="3" fill="#ffffff" stroke="#e37400" stroke-width="3"/>
+  <text x="684" y="736" font-size="14" font-weight="bold" fill="#b45309">10kΩ</text>
+  <line x1="660" y1="770" x2="660" y2="815" stroke="#202124" stroke-width="3"/>
+  <line x1="642" y1="815" x2="678" y2="815" stroke="#202124" stroke-width="3"/>
+  <line x1="648" y1="822" x2="672" y2="822" stroke="#202124" stroke-width="3"/>
+  <line x1="654" y1="829" x2="666" y2="829" stroke="#202124" stroke-width="3"/>
+
+  <!-- 底部注意 -->
+  <rect x="60" y="836" width="1120" height="72" rx="6" fill="#fff8e1" stroke="#f9ab00" stroke-width="1.5"/>
+  <text x="76" y="858" font-size="12.5" fill="#7a5b00">
+    ⚠ 上电顺序：① 先不接 ESP32，量驱动板舵机口 V–G = 5.0V（跳线在电池档时是 7.4V，禁止接）② 接 V / G 与 Type-C 供电线 ③ 最后接 D0 / D1 信号线
+  </text>
+  <text x="76" y="880" font-size="12.5" fill="#7a5b00">
+    ⚠ 上传代码：拔掉供电 C 头 → 插电脑线；若用 USB-Serial 口，还要拔掉 D0 / D1（CH340 与 Arduino 共用 GPIO43/44，会抢线）
+  </text>
+  <text x="76" y="900" font-size="12.5" fill="#7a5b00">
+    ⚠ 不要同时插两根 USB（两路 5V 并联）；剪开线的断头必须绝缘，防止红黑短路
+  </text>
+</svg>
