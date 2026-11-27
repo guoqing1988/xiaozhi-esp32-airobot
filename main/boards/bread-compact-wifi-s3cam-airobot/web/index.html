@@ -798,6 +798,7 @@
     <div class="tabs">
       <button class="tab active" id="tab-upload" onclick="showTab('upload',this)">🎵 歌曲管理</button>
       <button class="tab" id="tab-alarm" onclick="showTab('alarm',this)">⏰ 闹钟提醒</button>
+      <button class="tab" onclick="showTab('notify',this)">📢 告警推送</button>
       <button class="tab" id="tab-uno" onclick="showTab('uno',this)">🎮 机器人控制</button>
       <button class="tab" onclick="showTab('photos',this)">📷 照片</button>
       <button class="tab" onclick="showTab('log',this)">🐞 系统日志</button>
@@ -979,6 +980,67 @@
           <button class="btn-quiet" onclick="closeVideoCfg()">取消</button>
         </div>
         <div id="vcfgMsg" style="font-size:12.5px;color:#6b7280;margin-top:6px"></div>
+      </div>
+    </div>
+
+    <!-- 钉钉报警推送：节点报警事件 + AI 闹钟到点，通过钉钉自定义机器人(Webhook)推到手机 -->
+    <div class="panel" id="panel-notify">
+      <div class="hint">
+        节点上报报警事件、或 AI 闹钟到点时，通过钉钉自定义机器人推送到手机。
+        配置存在设备里（NVS），断电重启不丢。
+        <b>默认是关闭的</b>：先在下面填好 Webhook 地址 → 勾选「启用钉钉提醒」→ 保存。
+      </div>
+
+      <div class="frow">
+        <label style="width:auto">总开关</label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:13.5px;color:#374151;cursor:pointer">
+          <input type="checkbox" id="dtEnabled" style="margin:0"> 启用钉钉提醒
+        </label>
+      </div>
+
+      <div class="frow" style="align-items:flex-start">
+        <label style="width:auto;padding-top:8px">Webhook</label>
+        <div style="flex:1;min-width:0">
+          <input id="dtUrl" style="width:100%;font-size:12px"
+                 placeholder="https://oapi.dingtalk.com/robot/send?access_token=...">
+          <div style="font-size:12px;color:#8a93a3;margin-top:4px">
+            钉钉群 → 群设置 → 智能群助手 → 添加机器人 → 自定义，复制 Webhook 地址
+          </div>
+        </div>
+      </div>
+
+      <div class="frow" style="flex-wrap:wrap">
+        <label style="width:auto">关键词</label>
+        <input id="dtKeyword" style="max-width:220px" placeholder="监控报警">
+        <span style="font-size:12px;color:#8a93a3">要和钉钉安全设置里的「自定义关键词」对得上，否则会被拒收</span>
+      </div>
+
+      <div class="frow" style="flex-wrap:wrap">
+        <label style="width:auto">节流</label>
+        <input id="dtGap" type="number" min="5" max="3600" style="max-width:110px">
+        <span style="font-size:12px;color:#8a93a3">秒；同一事件的最短发送间隔（防 motion 刷屏）</span>
+      </div>
+
+      <div class="frow">
+        <label style="width:auto">闹钟</label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:13.5px;color:#374151;cursor:pointer">
+          <input type="checkbox" id="dtAlarm" style="margin:0"> AI 闹钟到点也推一条
+        </label>
+      </div>
+
+      <h3 style="margin:18px 0 8px;font-size:15px">推送哪些事件</h3>
+      <div class="hint" id="dtEventsHint">设备还没收到过节点报警事件；收到一次后这里就会出现可勾选项。</div>
+      <div id="dtEvents" style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-bottom:14px"></div>
+
+      <div class="row">
+        <button class="btn" id="dtSaveBtn" onclick="saveNotify()">保存</button>
+        <button class="btn-quiet" id="dtTestBtn" onclick="testNotify()">✉️ 发送测试消息</button>
+        <button class="btn-quiet" onclick="loadNotify()">🔄 刷新</button>
+      </div>
+      <div id="dtMsg" style="font-size:13px;color:#6b7280;min-height:18px"></div>
+      <div class="hint" style="margin-top:14px">
+        ⚠️ Webhook 里的 <code>access_token</code> 等同于密码：页面截图/分享前请遮挡。
+        固件里不内置任何默认地址，只存在这台设备的 NVS 里。
       </div>
     </div>
 
@@ -1457,6 +1519,7 @@
         }
       }
       if (id === 'alarm') loadAlarms();
+      if (id === 'notify') loadNotify();
       if (id === 'upload') { loadSongs(); loadAnnounces(); }
       if (id === 'photos' && webStorageAvailable) loadPhotos();
       if (id === 'uno') { startUnoPolling(); }   // 由 WS 推送更新状态, 此处只主动问一次
@@ -1644,6 +1707,7 @@
       if (!p) return;
       if (p.id === 'panel-upload') { loadSongs(); loadAnnounces(); }
       else if (p.id === 'panel-alarm') loadAlarms();
+      else if (p.id === 'panel-notify') loadNotify();
       else if (p.id === 'panel-uno') { loadServoHome(); startLogPolling(); }
       else if (p.id === 'panel-photos' && webStorageAvailable) loadPhotos();
     }
@@ -2309,6 +2373,127 @@
           });
         })
         .catch(() => { });
+    }
+    // ===== 钉钉报警推送（/notify REST）=====
+    // 事件名→中文 与固件里的映射表保持一致；未收录的事件名原样显示（数据驱动，新事件也能看懂）
+    const DT_EVENT_LABELS = {
+      smoke: '疑似燃气泄漏', gas: '疑似燃气泄漏', fire: '检测到明火',
+      motion: '检测到有人活动', hot: '温度过高', beam: '检测到障碍物',
+      door: '门被打开', water: '检测到漏水'
+    };
+    function setDtMsg(text, isError, isInfo) {
+      const el = document.getElementById('dtMsg');
+      if (!el) return;
+      el.textContent = text || '';
+      el.style.color = isError ? '#dc2626' : (isInfo ? '#6b7280' : '#16a34a');
+    }
+    function renderNotifyEvents(list) {
+      const box = document.getElementById('dtEvents');
+      const hint = document.getElementById('dtEventsHint');
+      if (!box) return;
+      box.innerHTML = '';
+      const arr = Array.isArray(list) ? list : [];
+      if (!arr.length) {
+        if (hint) hint.style.display = '';
+        return;
+      }
+      if (hint) hint.style.display = 'none';
+      arr.forEach(function (ev) {
+        const label = document.createElement('label');
+        label.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:13.5px;color:#374151;cursor:pointer';
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'dtEventChk';
+        chk.style.margin = '0';
+        chk.checked = !!ev.on;
+        chk.dataset.name = ev.name;
+        label.appendChild(chk);
+        const cn = DT_EVENT_LABELS[ev.name];
+        label.appendChild(document.createTextNode(cn ? cn : ev.name));
+        if (cn) {
+          const code = document.createElement('span');
+          code.style.cssText = 'font-size:11.5px;color:#9aa3b2';
+          code.textContent = '(' + ev.name + ')';
+          label.appendChild(code);
+        }
+        box.appendChild(label);
+      });
+    }
+    function loadNotify() {
+      fetch('/notify', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (cfg) {
+          if (!cfg || typeof cfg !== 'object') throw new Error('bad response');
+          document.getElementById('dtEnabled').checked = !!cfg.enabled;
+          document.getElementById('dtUrl').value = cfg.url || '';
+          document.getElementById('dtKeyword').value = cfg.keyword || '';
+          document.getElementById('dtGap').value = cfg.gap || 30;
+          document.getElementById('dtAlarm').checked = !!cfg.alarm;
+          renderNotifyEvents(cfg.events);
+          if (cfg.last_error) {
+            setDtMsg('❌ 上次发送失败：' + cfg.last_error, true);
+          } else if (!cfg.url) {
+            setDtMsg('还没配置 Webhook 地址，钉钉提醒处于关闭状态', false, true);
+          } else {
+            setDtMsg('');
+          }
+        })
+        .catch(function () {
+          setDtMsg('❌ 读不到配置（钉钉推送接口不可用，可能是设备内存不足）', true);
+        });
+    }
+    function notifyPayload(action) {
+      const payload = { action: action };
+      if (action !== 'save') return payload;
+      payload.enabled = document.getElementById('dtEnabled').checked;
+      payload.url = document.getElementById('dtUrl').value.trim();
+      payload.keyword = document.getElementById('dtKeyword').value.trim();
+      payload.gap = parseInt(document.getElementById('dtGap').value, 10) || 30;
+      payload.alarm = document.getElementById('dtAlarm').checked;
+      // 只有页面真的列出了事件才提交勾选：否则（设备还没收到过任何事件时）会把
+      // 配置写死成"一个都不推"，以后新事件就永远不会推了。
+      const boxes = document.querySelectorAll('.dtEventChk');
+      if (boxes.length > 0) {
+        payload.events = Array.prototype.slice.call(boxes)
+          .filter(function (c) { return c.checked; })
+          .map(function (c) { return c.dataset.name; });
+      }
+      return payload;
+    }
+    function postNotify(action) {
+      return fetch('/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(notifyPayload(action))
+      }).then(function (r) { return r.json(); });
+    }
+    function saveNotify() {
+      if (document.getElementById('dtEnabled').checked &&
+        !document.getElementById('dtUrl').value.trim()) {
+        setDtMsg('❌ 请先填写 Webhook 地址，再开启钉钉提醒', true);
+        return;
+      }
+      setDtMsg('保存中…');
+      postNotify('save')
+        .then(function (res) {
+          if (!res || !res.ok) throw new Error((res && res.error) || '保存失败');
+          setDtMsg('✅ 已保存到设备');
+          loadNotify();   // 回读一次，确认真的落盘（也更新事件列表）
+        })
+        .catch(function (e) { setDtMsg('❌ ' + e.message, true); });
+    }
+    function testNotify() {
+      const btn = document.getElementById('dtTestBtn');
+      if (btn) btn.disabled = true;
+      // 设备端是同步发送（TLS 握手 1~2 秒），这里等结果再提示
+      setDtMsg('正在发送，请稍候（约 1~3 秒）…');
+      postNotify('test')
+        .then(function (res) {
+          if (!res || !res.ok) throw new Error((res && res.error) || '发送失败');
+          setDtMsg('✅ 已发送，去手机钉钉看看（没收到就检查关键词/机器人是否被移出群）');
+        })
+        .catch(function (e) { setDtMsg('❌ ' + e.message, true); })
+        .then(function () { if (btn) btn.disabled = false; });
     }
     function loadAlarms() {
       const tb = document.querySelector('#panel-alarm tbody');

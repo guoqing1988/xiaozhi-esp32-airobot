@@ -71,6 +71,8 @@ static AlarmWebApi s_alarm_api;
 static UnoWebApi s_uno_api;
 // 实时视频流回调(由板级 SetVideoWebApi 注入)
 static VideoWebApi s_video_api;
+// 钉钉报警推送回调(由板级 SetDingTalkWebApi 注入)
+static DingTalkWebApi s_dingtalk_api;
 // 网页拍照回调(由板级 SetCameraWebApi 注入)
 static CameraWebApi s_camera_api;
 
@@ -87,6 +89,7 @@ static int s_ws_count = 0;
 #endif
 
 void SetAlarmWebApi(const AlarmWebApi& api) { s_alarm_api = api; }
+void SetDingTalkWebApi(const DingTalkWebApi& api) { s_dingtalk_api = api; }
 void SetUnoWebApi(const UnoWebApi& api) { s_uno_api = api; }
 void SetVideoWebApi(const VideoWebApi& api) { s_video_api = api; }
 void SetCameraWebApi(const CameraWebApi& api) { s_camera_api = api; }
@@ -233,6 +236,31 @@ static bool ReadBody(httpd_req_t* req, char* buf, size_t size) {
         return false;
     }
     buf[len] = '\0';
+    return true;
+}
+
+// 完整读取 POST body：钉钉配置 JSON 带 Webhook 地址(最长 255B) + 事件列表，可能超过
+// 单次 httpd_req_recv 的返回长度，必须循环读到 content_len 为止。
+static bool ReadBodyFully(httpd_req_t* req, char* buf, size_t size) {
+    size_t total = 0;
+    while (total + 1 < size) {
+        int n = httpd_req_recv(req, buf + total, size - 1 - total);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;  // 官方示例做法：超时重试，不算失败
+        }
+        if (n <= 0) {
+            break;
+        }
+        total += static_cast<size_t>(n);
+        if (total >= static_cast<size_t>(req->content_len)) {
+            break;
+        }
+    }
+    if (total == 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad body");
+        return false;
+    }
+    buf[total] = '\0';
     return true;
 }
 
@@ -1193,12 +1221,52 @@ static esp_err_t HandleAlarmPost(httpd_req_t* req) {
     return SendJson(req, resp);
 }
 
+// 钉钉报警推送配置读取：{enabled,url,keyword,gap,alarm,events[],last_error,...}
+static esp_err_t HandleNotifyGet(httpd_req_t* req) {
+    SetCors(req);
+    if (!s_dingtalk_api.get_config) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "notify api not ready");
+        return ESP_OK;
+    }
+    return SendJson(req, s_dingtalk_api.get_config());
+}
+
+// 钉钉报警推送配置写入：action = save / test
+static esp_err_t HandleNotifyPost(httpd_req_t* req) {
+    SetCors(req);
+    char buf[1536];
+    if (!ReadBodyFully(req, buf, sizeof(buf))) {
+        return ESP_OK;
+    }
+    cJSON* root = cJSON_Parse(buf);
+    if (root == nullptr) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad json");
+        return ESP_OK;
+    }
+    cJSON* c_action = cJSON_GetObjectItem(root, "action");
+    const char* action = (c_action != nullptr && cJSON_IsString(c_action)) ? c_action->valuestring : "";
+
+    std::string resp;
+    if (strcmp(action, "test") == 0 && s_dingtalk_api.send_test) {
+        // 同步发送：页面点一下就能看到钉钉返回的真实结果（errcode/errmsg）
+        resp = s_dingtalk_api.send_test();
+    } else if (strcmp(action, "save") == 0 && s_dingtalk_api.save) {
+        // 整段 JSON 交给 notifier 自己解析校验（字段多，重复解析比拆参更清楚）
+        resp = s_dingtalk_api.save(buf);
+    } else {
+        resp = "{\"ok\":false,\"error\":\"unknown action\"}";
+    }
+    cJSON_Delete(root);
+
+    return SendJson(req, resp);
+}
+
 static void StartHttpServer() {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = 80;
     cfg.stack_size = 8192;  // 上传写 SD 卡需要较大栈(FATFS)，默认 4096 会栈溢出导致重启
     cfg.task_priority = 6;  // 低于音频输入任务(prio 8)，避免上传/访问时抢占 AI 音频
-    cfg.max_uri_handlers = 24;  // CORS OPTIONS 预检也占用 handler 槽位, 调大预留
+    cfg.max_uri_handlers = 28;  // CORS OPTIONS 预检也占用 handler 槽位, 调大预留
 #if CONFIG_HTTPD_WS_SUPPORT
     // WS 异常断开时清理登记表 + 恢复 WiFi 省电(见 OnWsSessionClosed 注释)
     cfg.close_fn = OnWsSessionClosed;
@@ -1233,6 +1301,13 @@ static void StartHttpServer() {
     httpd_uri_t alarm_post_uri = {
         .uri = "/alarm", .method = HTTP_POST, .handler = HandleAlarmPost, .user_ctx = nullptr,
     };
+    // 钉钉报警推送配置：不依赖 TF 卡，始终注册
+    httpd_uri_t notify_get_uri = {
+        .uri = "/notify", .method = HTTP_GET, .handler = HandleNotifyGet, .user_ctx = nullptr,
+    };
+    httpd_uri_t notify_post_uri = {
+        .uri = "/notify", .method = HTTP_POST, .handler = HandleNotifyPost, .user_ctx = nullptr,
+    };
     // 网页拍照：POST 触发抓帧+编码，GET 取最近一次 JPEG
     httpd_uri_t photo_jpeg_uri = {
         .uri = "/photo.jpg", .method = HTTP_GET, .handler = HandlePhotoJpeg, .user_ctx = nullptr,
@@ -1256,6 +1331,8 @@ static void StartHttpServer() {
         httpd_register_uri_handler(server, &uno_post_uri) != ESP_OK ||
         httpd_register_uri_handler(server, &photo_jpeg_uri) != ESP_OK ||
         httpd_register_uri_handler(server, &photo_take_uri) != ESP_OK ||
+        httpd_register_uri_handler(server, &notify_get_uri) != ESP_OK ||
+        httpd_register_uri_handler(server, &notify_post_uri) != ESP_OK ||
         (s_storage_available && (httpd_register_uri_handler(server, &upload_uri) != ESP_OK ||
         httpd_register_uri_handler(server, &music_get_uri) != ESP_OK ||
         httpd_register_uri_handler(server, &music_post_uri) != ESP_OK ||
@@ -1274,6 +1351,7 @@ static void StartHttpServer() {
         { .uri = "/music",  .method = HTTP_OPTIONS, .handler = HandleOptions, .user_ctx = nullptr },
         { .uri = "/uno",    .method = HTTP_OPTIONS, .handler = HandleOptions, .user_ctx = nullptr },
         { .uri = "/alarm",  .method = HTTP_OPTIONS, .handler = HandleOptions, .user_ctx = nullptr },
+        { .uri = "/notify", .method = HTTP_OPTIONS, .handler = HandleOptions, .user_ctx = nullptr },
         { .uri = "/photo/take", .method = HTTP_OPTIONS, .handler = HandleOptions, .user_ctx = nullptr },
         { .uri = "/photos",     .method = HTTP_OPTIONS, .handler = HandleOptions, .user_ctx = nullptr },
     };

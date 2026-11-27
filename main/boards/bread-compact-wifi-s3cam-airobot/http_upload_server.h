@@ -23,6 +23,19 @@ struct AlarmWebApi {
 // 注入闹钟管理回调；之后 /alarm REST 接口（GET list / POST add/remove/clear）即可读写闹钟。
 void SetAlarmWebApi(const AlarmWebApi& api);
 
+// 钉钉报警推送回调：由板级注入（实现见 dingtalk_notifier.h），供 web「告警推送」页读写配置。
+// get_config: 返回配置 + 事件列表 JSON。
+// save: 入参为整段请求 JSON（action="save"），返回 {ok} / {ok:false,error}。
+// send_test: 同步发一条测试消息，返回钉钉结果（httpd 任务里执行，TLS 握手约 1~2 秒）。
+struct DingTalkWebApi {
+    std::function<std::string()> get_config;
+    std::function<std::string(const std::string& json)> save;
+    std::function<std::string()> send_test;
+};
+
+// 注入钉钉回调；之后 GET/POST /notify 即可读写。
+void SetDingTalkWebApi(const DingTalkWebApi& api);
+
 // 机器人(Arduino 下位机)控制回调：由板级注入，供 web 摇杆页面连续控制。
 // send_drive: 发送一条驾驶指令(cmd 如 "drive-forward-180"/"drive-stop")，返回描述性文本(成功/失败)。
 // get_status: 返回下位机状态 JSON 字符串(供前端查询 mode/action/speed/servo)。

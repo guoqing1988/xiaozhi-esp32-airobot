@@ -11,6 +11,7 @@
 #include "uno_line_parser.h"
 #include "uno_tx_queue.h"
 #include "espnow_home.h"
+#include "dingtalk_notifier.h"
 #include "mcp_server.h"
 #include "lamp_controller.h"
 #include "led/single_led.h"
@@ -173,6 +174,9 @@ private:
     TaskHandle_t uno_status_task_ = nullptr;  // UART0 RX 解析任务
     // web 控制页是否有 WS 连接: 有连接期间强制 WiFi 性能模式(见 SetPowerSaveLevel override)
     std::atomic<bool> web_control_active_{false};
+
+    // ---- 钉钉报警推送（webhook 配置存 NVS，发送在独立任务，不依赖 TF 卡）----
+    std::unique_ptr<DingTalkNotifier> dingtalk_;
 
     // ---- ESP-NOW 居家节点（数据驱动：设备自描述能力，见 espnow_home.h）----
     // 主控不保存任何具体传感器字段/阈值：名字、能力、状态一律由节点上报后存进注册表。
@@ -418,6 +422,8 @@ private:
 #endif  // CONFIG_XIAOZHI_AIROBOT_ENABLE_TF_CARD
 
     void InitializeUploadServer() {
+        // 钉钉推送的回调要在 http server 起来前就位（/notify 的 GET/POST 依赖它）
+        InitializeDingTalk();
 #ifdef CONFIG_XIAOZHI_AIROBOT_ENABLE_TF_CARD
         if (sd_card_mounted_) {
             // TF 卡照片仓库：确保 /sdcard/photos 与 /sdcard/photos_ai 存在。
@@ -447,6 +453,28 @@ private:
 #else
         StartUploadServer(false);
 #endif
+    }
+
+    // 钉钉报警推送：创建发送任务 + 注入 web 回调。不依赖 TF 卡，无卡也能用。
+    // 在 http server 启动前调用（/notify 的 GET/POST 依赖注入的回调）。
+    void InitializeDingTalk() {
+        if (dingtalk_ != nullptr) {
+            return;
+        }
+        auto notifier = std::make_unique<DingTalkNotifier>();
+        if (!notifier->Begin()) {
+            // 只打一次：队列创建失败（启动期内存紧张）时功能不可用，但不应影响其它功能
+            ESP_LOGE(TAG_ESPNOW, "钉钉推送队列创建失败(内存不足)，推送功能不可用");
+            return;
+        }
+        dingtalk_ = std::move(notifier);
+        SetDingTalkWebApi({
+            .get_config       = [this]() { return dingtalk_->ConfigJson(); },
+            .save             = [this](const std::string& json) {
+                return dingtalk_->SaveFromJson(json);
+            },
+            .send_test        = [this]() { return dingtalk_->SendTest(); },
+        });
     }
 
 #ifdef CONFIG_XIAOZHI_AIROBOT_ENABLE_TF_CARD
@@ -749,6 +777,10 @@ private:
         // 到点触发: 检查线程回调, 用 Schedule 切回主任务再播报(避免跨任务操作音频/显示)
         alarm_manager_->SetTriggerCallback([this](const AlarmItem& a) {
             Application::GetInstance().Schedule([this, a]() { AlarmSpeak(a); });
+            // 钉钉推送：只入队，不阻塞检查线程（开关/勾选在发送任务里再判）
+            if (dingtalk_ != nullptr) {
+                dingtalk_->NotifyAlarm(a.label.c_str());
+            }
         });
         alarm_manager_->Start();
 
@@ -1618,6 +1650,13 @@ private:
         (void)ts_ms;
         if (kind == "say") {
             Announce(node_id, name.c_str());
+            // 报警推送：所有节点播报事件都会记入目录（供网页勾选）；是否真发由配置决定。
+            // NotifyEvent 只入队，不阻塞主任务。
+            if (dingtalk_ != nullptr) {
+                dingtalk_->RecordEvent(name.c_str());
+                dingtalk_->NotifyEvent(espnow_home_ ? espnow_home_->NodeName(node_id) : nullptr,
+                                       name.c_str());
+            }
         }
     }
 
