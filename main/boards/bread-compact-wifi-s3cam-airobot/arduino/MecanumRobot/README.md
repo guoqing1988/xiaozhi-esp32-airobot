@@ -1,5 +1,7 @@
 # MecanumRobot —— Arduino 下位机（麦克纳姆轮机器人）
 
+> 本板文档索引：[README](../../README.md) · 上位机侧要点：[docs/09-arduino-lower-mcu.md](../../docs/09-arduino-lower-mcu.md)
+
 Arduino 下位机固件，由上位机 ESP32（本板 `bread-compact-wifi-s3cam-airobot`）通过串口控制。
 
 > 该 `.ino` 由 **Arduino IDE / arduino-cli** 编译，烧录到 **Arduino 板**，**不参与** ESP-IDF 固件编译。

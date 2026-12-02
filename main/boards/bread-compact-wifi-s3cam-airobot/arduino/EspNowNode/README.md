@@ -1,5 +1,7 @@
 # EspNowNode — XiaoZhi 居家演示节点
 
+> 本板文档索引：[README](../../README.md) · 主控侧说明：[docs/06-espnow-and-network.md](../../docs/06-espnow-and-network.md)
+
 ESP32-S3 节点固件，用 **arduino-esp32 核心自带**的 `ESP_NOW` 类（`ESP32_NOW.h`），
 **不连接任何 AP**：开机在信道 1..13 之间 hop，收到主控的 `@beacon` 广播后锁定当前信道
 并登记主控，之后双向通信。因此：
