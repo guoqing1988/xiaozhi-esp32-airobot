@@ -114,6 +114,7 @@
   | 节点→主控 | `@n1 say motion` | 请求播报 `motion.mp3` |
   | 节点→主控 | `@n1 evt temp 26 55` | 状态上报（只进状态缓存，**不播报**） |
   | 节点→主控 | `@n1 evt hb 1` | **5 秒心跳**（只刷新在线时间 + 推动未确认命令补发，不进 state、不回调业务） |
+  | 节点→主控 | `@n4 evt clear smoke` | 报警解除（**只推钉钉、不播报**，主控拼成 `clear_smoke`） |
   | 节点→主控 | `@n1 err unknown-cap light` | 错误 |
 
   > **序号信封（向后兼容）**：序号写在**信封**里（`@n1#42 …`）而不是正文，所以
@@ -219,6 +220,9 @@
    - 节点 4 额外接了**两个模拟按钮（GPIO40/41）+ 蜂鸣器（GPIO42）**：按钮走与真实传感器完全相同的链路
      （`queueEvt` + `queueSay` + 蜂鸣），但不修改 `smoke_alarm` / `last_flame` 真实告警状态，
      用于没接传感器时验证“报警 → 语音抢占 → 钉钉推送”整条链路。
+  - **解除通知**：燃气浓度回落到 `GAS_RELEASE` 以下、或明火熄灭（`v == 0` 边沿）时，节点发
+     `evt clear <原事件>`（`clear smoke` / `clear flame`）。它走 `evt` 通道，所以**不播报**，
+     主控只把它拼成 `clear_smoke` / `clear_flame` 推钉钉（详见 [07](07-alarm-and-dingtalk.md)）。
 
 ### 真机验证要点
 

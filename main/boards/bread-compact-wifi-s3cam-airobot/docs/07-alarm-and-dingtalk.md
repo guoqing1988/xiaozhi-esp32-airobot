@@ -73,11 +73,54 @@
 | 关键词 | `监控报警` | 必须与机器人安全设置里的「自定义关键词」一致，否则钉钉拒收（错误码 310000） |
 | 节流 | 30 秒 | 同一事件的最短发送间隔，防 `motion` 刷屏 |
 | AI 闹钟到点也推 | 勾选 | 关掉就只推节点报警 |
+| 消息模板 | 内置默认 | 见下「消息模板」；改完点保存即生效，不用重烧固件 |
 | 推送哪些事件 | 全推 | 列表由设备动态收集，见下 |
 
 - 事件勾选是**数据驱动**的：Arduino 节点新增事件名（如 `door`），设备收到一次后页面就自动出现这一项，不用改固件/网页。
 - 从没保存过勾选时是**全推**（含以后新增的事件）；保存过就按勾选执行；全部取消也能记住（不会退化成“全推”）。
 - 「✉️ 发送测试消息」立即发一条，页面显示钉钉返回的成败；失败原因（HTTP 状态 / errcode / errmsg）会显示在页面上，下次打开也还在（`last_error`）。
+
+### 消息模板（页面可改，存 NVS）
+
+页面「消息模板」文本框里写 markdown 正文，支持 7 个占位符：
+
+| 占位符 | 含义 | 示例 |
+|---|---|---|
+| `{keyword}` | 钉钉关键词 | `监控报警` |
+| `{label}` | 事件中文名 | `疑似燃气泄漏` / `疑似燃气泄漏已恢复` |
+| `{value}` | 该节点该事件最近一次上报的数值 | `87`（没上报过为 `-`） |
+| `{where}` | 节点名 | `4号 厨房` |
+| `{time}` | 本地时间（未对时为 `-`） | `11-27 14:03:05` |
+| `{ip}` | 设备 IP | `192.168.1.50` |
+| `{count}` | 本次上电以来该事件累计次数 | `3` |
+
+内置默认模板：
+
+```text
+### {keyword} · {label}
+
+- 位置：{where}
+- 时间：{time}
+- 设备：{ip}
+
+请及时确认现场情况。
+```
+
+规则（改代码前先看）：
+
+- 未知占位符**原样保留**（写错了不会报错，也不会丢消息）；
+- 模板上限 **256 字节**（中文 1 字 = 3 字节），页面与固件都拦；
+- 内容为空 = 用内置默认模板（`kDefaultTemplate`）；页面提交时若与默认完全一致也存空串，这样以后固件改默认模板不会被旧副本钉死；
+- **`title`（通知栏文字）固定为「关键词 · 事件名」**：钉钉开启“自定义关键词”后，消息里不含关键词会被直接拒收（310000）。用户改模板很可能把 `{keyword}` 删掉，所以正文不依赖它，title 这层是硬保障；
+- 模板只有**正文**（markdown `text`），不控制 `title`。
+
+### 解除通知（恢复提醒）
+
+厨房节点（4 号）传感器恢复正常时会发 `evt clear <原事件>`（`clear smoke` / `clear flame`），主控拼成 `clear_smoke` / `clear_flame` 后**只推钉钉、不播报**——夜半恢复也再嗷一乚没必要。
+
+- 中文名由原事件名单数派生（`EventLabel` 遇 `clear_` 前缀 → `<原中文名>已恢复`），新增传感器不用再维护一套“解除文案”；
+- 节流键就是 `clear_smoke` 自身，与报警互不干扰（报警后可以正常收到恢复）；
+- 解除也是可勾选事件，页面会自动出现 `clear_smoke` / `clear_flame` 两项。
 
 ### 推送文案
 
@@ -94,7 +137,7 @@ markdown 消息，`title` 与 `text` 里都含关键词（钉钉安全设置要�
 
 闹钟版：`### 监控报警 · AI 闹钟` + `- 提醒：喝水`。
 
-事件名 → 中文（未收录的事件名原样显示）：`smoke`/`gas` 疑似燃气泄漏、`fire`/`flame` 检测到明火、`motion` 检测到有人活动、`hot` 温度过高、`beam` 检测到障碍物、`door` 门被打开、`water` 检测到漏水。
+事件名 → 中文（未收录的事件名原样显示）：`smoke`/`gas` 疑似燃气泄漏、`fire`/`flame` 检测到明火、`motion` 检测到有人活动、`hot` 温度过高、`beam` 检测到障碍物、`door` 门被打开、`water` 检测到漏水；`clear_<原事件>` 一律是「<原中文名>已恢复」。
 
 > `flame` 是节点 4（厨房）上报的真实事件名，映射在**两处**必须同步：固件 `dingtalk_notifier.cc` 的 `kEventLabels`
 > （推送正文用）和网页 `web/index.html` 的 `DT_EVENT_LABELS`（勾选项显示用）。只改一处会出现
@@ -102,16 +145,16 @@ markdown 消息，`title` 与 `text` 里都含关键词（钉钉安全设置要�
 
 ### 实现要点（改代码前先看）
 
-- 类 `DingTalkNotifier`（`dingtalk_notifier.h/.cc`）：NVS 命名空间 `dingtalk`（`url`/`kw`/`en`/`gap`/`alarm`/`ev`/`seen`）；**队列常驻（3 深，约 1.1KB）+ 发送任务按需创建**（首次真要发消息时才建 8192 栈任务，空闲 30 秒自毁）；`NotifyEvent`/`NotifyAlarm` **只入队**，绝不阻塞主任务/音频任务（队列满直接丢弃）。
+- 类 `DingTalkNotifier`（`dingtalk_notifier.h/.cc`）：NVS 命名空间 `dingtalk`（`url`/`kw`/`en`/`gap`/`alarm`/`ev`/`seen`/`tpl`）；**队列常驻（3 深，约 1.5KB）+ 发送任务按需创建**（首次真要发消息时才建 8192 栈任务，空闲 30 秒自毁）；`NotifyEvent`/`NotifyAlarm` **只入队**，绝不阻塞主任务/音频任务（队列满直接丢弃）。
 - **内存账单（重要）**：本板内部 SRAM 空载只剩 20~25KB，所以这块按“旁路”设计（AGENTS.md 底线）：
-  - 消息队列（3 深，1.1KB）与发送任务栈（8192）**都在 PSRAM**（`xQueueCreateWithCaps` / `xTaskCreateWithCaps`），内部 RAM 占用 ≈ 0；
+  - 消息队列（3 深，1.5KB）与发送任务栈（8192）**都在 PSRAM**（`xQueueCreateWithCaps` / `xTaskCreateWithCaps`），内部 RAM 占用 ≈ 0（新增的 `{count}` 计数表是唯一内部 SRAM 开销：12×16 + 12 字节 ≈ 204B）；
   - 任务按需创建、空闲 30 秒自毁；发送失败**固定退避 5s**，避免连续新开 TLS 连接与主链路抢 socket/内存；
   - TLS 会话结构走 **PSRAM**（`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y`）；HTTP 收发缓冲各 512B；httpd 任务栈保持原样 8192。
   - 早期版本把队列/栈放在内部 RAM，曾导致 `/notify` 读不到配置、聊天连不上、拍照上传超时（详见 [踩坑 24](10-pitfalls.md)）。
 - `main/CMakeLists.txt` 的 `PRIV_REQUIRES` 增加了 `esp_http_client`；HTTPS 用证书 bundle 校验（`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE` 默认开启）。
 - `/notify` REST（GET 读配置 / POST `save`·`test`）在 `http_upload_server.cc`；「发送测试消息」是**同步**调用（TLS 握手 1~2 秒，在 httpd 任务里跑，栈 8192 够）。
 - 失败**不写 ESP_LOG**（本板 UART0 与下位机共用），错误经 `/notify` 的 `last_error` 回给页面。
-- `evt` 状态上报（`dist`/`hb` 等）**不推送**，只有 `say` 播报事件才推——高频状态推了只会刷屏。
+- `evt` 状态上报（`dist`/`hb`/`smoke` 浓度等）**不推送**，只有 `say` 播报事件与 `evt clear` 解除事件才推——高频状态推了只会刷屏。
 
 ### 安全提醒
 

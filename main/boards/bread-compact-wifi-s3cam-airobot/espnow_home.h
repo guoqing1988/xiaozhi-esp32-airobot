@@ -118,6 +118,8 @@ public:
     // 设备名；未知或未上报名字时返回 "节点<id>"。
     // 返回内部静态缓冲，调用方须立即使用（不要保存指针）。
     const char* NodeName(int node_id) const;
+    // 取某节点某字段的最新值（如 node 4 的 "smoke" → "87"）；没有返回 false
+    bool StateValue(int node_id, const char* key, char* out, size_t out_len) const;
 
     static int64_t NowMs();
 

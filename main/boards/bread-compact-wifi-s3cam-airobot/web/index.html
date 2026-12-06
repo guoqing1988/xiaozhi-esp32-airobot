@@ -1030,6 +1030,24 @@
         </label>
       </div>
 
+      <div class="frow" style="align-items:flex-start;flex-wrap:wrap">
+        <label style="width:auto;padding-top:8px">消息模板</label>
+        <div style="flex:1;min-width:0">
+          <textarea id="dtTpl" rows="7" oninput="dtTplChanged()"
+            style="width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.6;resize:vertical"></textarea>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:#8a93a3;margin-top:4px">
+            <span id="dtTplCount">0 / 256 字节</span>
+            <a href="javascript:restoreDtTpl()" style="color:#2563eb;text-decoration:none">恢复默认模板</a>
+          </div>
+          <div style="font-size:12px;color:#8a93a3;margin-top:4px;line-height:1.8">
+            占位符：<code>{keyword}</code> 关键词 · <code>{label}</code> 事件名 ·
+            <code>{value}</code> 数值 · <code>{where}</code> 节点 · <code>{time}</code> 时间 ·
+            <code>{ip}</code> 设备 IP · <code>{count}</code> 本次上电累计次数。
+            未知占位符原样保留；内容为空时用内置默认模板。
+          </div>
+        </div>
+      </div>
+
       <h3 style="margin:18px 0 8px;font-size:15px">推送哪些事件</h3>
       <div class="hint" id="dtEventsHint">设备还没收到过节点报警事件；收到一次后这里就会出现可勾选项。</div>
       <div id="dtEvents" style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-bottom:14px"></div>
@@ -2386,8 +2404,33 @@
       smoke: '疑似燃气泄漏', gas: '疑似燃气泄漏', fire: '检测到明火',
       flame: '检测到明火',
       motion: '检测到有人活动', hot: '温度过高', beam: '检测到障碍物',
-      door: '门被打开', water: '检测到漏水'
+      door: '门被打开', water: '检测到漏水',
+      clear_smoke: '疑似燃气泄漏已恢复', clear_gas: '疑似燃气泄漏已恢复',
+      clear_flame: '检测到明火已恢复', clear_fire: '检测到明火已恢复'
     };
+    // 模板相关：默认模板与上限都由固件下发（固件改了默认值，页面自动跟着变）
+    let dtTplDefault = '';
+    let dtTplMax = 256;
+    function dtTplByteLen(s) {
+      // 固件按 UTF-8 字节数校验，中文 1 字 = 3 字节，不能用 s.length
+      try { return new TextEncoder().encode(s).length; } catch (e) { return s.length; }
+    }
+    function dtTplChanged() {
+      const el = document.getElementById('dtTpl');
+      const cnt = document.getElementById('dtTplCount');
+      if (!el || !cnt) return;
+      const n = dtTplByteLen(el.value);
+      cnt.textContent = n + ' / ' + dtTplMax + ' 字节';
+      cnt.style.color = n > dtTplMax ? '#dc2626' : '#8a93a3';
+      return n;
+    }
+    function restoreDtTpl() {
+      const el = document.getElementById('dtTpl');
+      if (!el) return;
+      el.value = dtTplDefault;
+      dtTplChanged();
+      setDtMsg('已填入默认模板，记得点「保存」', false, true);
+    }
     function setDtMsg(text, isError, isInfo) {
       const el = document.getElementById('dtMsg');
       if (!el) return;
@@ -2436,6 +2479,11 @@
           document.getElementById('dtKeyword').value = cfg.keyword || '';
           document.getElementById('dtGap').value = cfg.gap || 30;
           document.getElementById('dtAlarm').checked = !!cfg.alarm;
+          // 模板：固件里 tpl 为空表示“用内置默认”；页面上直接把默认模板展开给用户看（可改）
+          dtTplDefault = cfg.tpl_default || '';
+          dtTplMax = cfg.tpl_max || 256;
+          document.getElementById('dtTpl').value = cfg.tpl || dtTplDefault;
+          dtTplChanged();
           renderNotifyEvents(cfg.events);
           if (cfg.last_error) {
             setDtMsg('❌ 上次发送失败：' + cfg.last_error, true);
@@ -2457,6 +2505,10 @@
       payload.keyword = document.getElementById('dtKeyword').value.trim();
       payload.gap = parseInt(document.getElementById('dtGap').value, 10) || 30;
       payload.alarm = document.getElementById('dtAlarm').checked;
+      // 模板：与内置默认完全一致时提交空串 —— 固件便继续用自己的默认值，
+      // 以后固件改了默认模板也不会被这份旧副本钉死。
+      const tpl = document.getElementById('dtTpl').value;
+      payload.tpl = (tpl.trim() === dtTplDefault.trim()) ? '' : tpl;
       // 只有页面真的列出了事件才提交勾选：否则（设备还没收到过任何事件时）会把
       // 配置写死成"一个都不推"，以后新事件就永远不会推了。
       const boxes = document.querySelectorAll('.dtEventChk');
@@ -2478,6 +2530,11 @@
       if (document.getElementById('dtEnabled').checked &&
         !document.getElementById('dtUrl').value.trim()) {
         setDtMsg('❌ 请先填写 Webhook 地址，再开启钉钉提醒', true);
+        return;
+      }
+      // 超长在页面先拦：固件也会拦，但先提示能少一次来回
+      if (dtTplByteLen(document.getElementById('dtTpl').value) > dtTplMax) {
+        setDtMsg('❌ 消息模板过长（上限 ' + dtTplMax + ' 字节）', true);
         return;
       }
       setDtMsg('保存中…');

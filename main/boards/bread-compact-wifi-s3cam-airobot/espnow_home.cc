@@ -440,6 +440,42 @@ const char* EspNowHome::NodeName(int node_id) const {
     return fallback;
 }
 
+// 取某节点某字段的最新值（把 "dist=23 temp=25 60" 里的 dist 取成 "23"）。
+// 仅供钉钉模板的 {value} 用：读的是缓存快照，读一半被写也只是拿到旧值/半值，
+// 不会越界（每段都以 '\0' 或空格收尾），因此不加锁。
+bool EspNowHome::StateValue(int node_id, const char* key, char* out, size_t out_len) const {
+    if (key == nullptr || out == nullptr || out_len == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    const size_t key_len = strlen(key);
+    for (const auto& d : devices_) {
+        if (!d.known || d.id != node_id) {
+            continue;
+        }
+        const char* p = d.state;
+        while (*p != '\0') {
+            const char* end = strchr(p, ' ');
+            const size_t seg_len = (end == nullptr) ? strlen(p) : static_cast<size_t>(end - p);
+            if (seg_len > key_len && p[key_len] == '=' && strncmp(p, key, key_len) == 0) {
+                size_t v_len = seg_len - key_len - 1;
+                if (v_len > out_len - 1) {
+                    v_len = out_len - 1;
+                }
+                memcpy(out, p + key_len + 1, v_len);
+                out[v_len] = '\0';
+                return true;
+            }
+            if (end == nullptr) {
+                break;
+            }
+            p = end + 1;
+        }
+        return false;   // 节点在，但这个字段还没上报过
+    }
+    return false;
+}
+
 std::string EspNowHome::DevicesJson() const {
     std::string json = "{\"nodes\":[";
     bool first = true;

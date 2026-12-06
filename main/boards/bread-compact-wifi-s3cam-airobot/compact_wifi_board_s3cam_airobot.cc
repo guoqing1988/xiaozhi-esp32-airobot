@@ -1745,9 +1745,32 @@ private:
             if (dingtalk_ != nullptr) {
                 dingtalk_->RecordEvent(name.c_str());
                 dingtalk_->NotifyEvent(espnow_home_ ? espnow_home_->NodeName(node_id) : nullptr,
-                                       name.c_str());
+                                       name.c_str(), EventValue(node_id, name.c_str()));
+            }
+        } else if (kind == "evt" && name == "clear" && !arg.empty()) {
+            // 解除事件：节点用 evt 通道发 "clear <原事件名>"（如 clear smoke），
+            // 这里只推钉钉、**不播报**——恢复通知是为了让人放心，不该在半夜再嗷一乚。
+            // 事件名拼成 clear_smoke / clear_flame，与报警事件共用同一套勾选与节流。
+            if (dingtalk_ != nullptr) {
+                std::string ev = "clear_" + arg;
+                dingtalk_->RecordEvent(ev.c_str());
+                dingtalk_->NotifyEvent(espnow_home_ ? espnow_home_->NodeName(node_id) : nullptr,
+                                       ev.c_str(), EventValue(node_id, arg.c_str()));
             }
         }
+    }
+
+    // 取该节点该事件的当前数值（钉钉模板 {value}）：状态缓存里同名 key 就是它的值
+    // （节点上报 evt smoke 87 → state 里是 smoke=87）。没上报过则返回 nullptr。
+    const char* EventValue(int node_id, const char* name) {
+        if (espnow_home_ == nullptr || name == nullptr) {
+            return nullptr;
+        }
+        static char value[24];
+        if (!espnow_home_->StateValue(node_id, name, value, sizeof(value))) {
+            return nullptr;
+        }
+        return value;
     }
 
     // WiFi STA 是否已就绪（拿到 IP）：ESP-NOW 强依赖 WiFi 驱动，且连接后信道才确定

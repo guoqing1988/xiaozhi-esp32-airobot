@@ -281,6 +281,9 @@ static void gasTick() {
             smoke_alarm = false;
             LOGF("[燃气] 浓度回落到 %d（DO=%s），告警解除\n", smoke_level,
                  do_raw ? "HIGH" : "LOW");
+            // 解除要上报：钉钉那边“报警后一直没下文”最难受，恢复通知能让家人放心。
+            // 走 evt 通道（主控只推钉钉、不播报），见主控 OnHomeEvent 的 clear 特判。
+            queueEvt("clear", "smoke");
         } else if (smoke_alarm && (millis() - last_smoke_alarm_ms) >= ALARM_REPEAT_MS) {
             // 一直超标就一直提醒：第一次的播报可能丢包或主控正忙，静默才是最危险的
             last_smoke_alarm_ms = millis();
@@ -346,6 +349,9 @@ static void flameTick() {
          readFlameDoRaw() ? "HIGH" : "LOW");
     queueEvt("flame", v ? "1" : "0");
     last_flame_report_ms = millis();
+    if (v == 0) {
+        queueEvt("clear", "flame");   // 明火熄灭：发恢复通知（只推钉钉，不播报）
+    }
     if (v == 1) {
         last_flame_alarm_ms = millis();
         buzzerBeep();
