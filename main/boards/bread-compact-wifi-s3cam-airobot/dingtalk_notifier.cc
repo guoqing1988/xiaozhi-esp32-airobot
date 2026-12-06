@@ -100,15 +100,7 @@ const EventLabelEntry kEventLabels[] = {
     {"door", "门被打开"},        {"water", "检测到漏水"},
 };
 
-// 把模板里的占位符换掉（未知占位符原样保留）
-void ReplaceAll(std::string& s, const char* key, const std::string& value) {
-    const size_t key_len = strlen(key);
-    size_t pos = 0;
-    while ((pos = s.find(key, pos)) != std::string::npos) {
-        s.replace(pos, key_len, value);
-        pos += value.size();   // 跳过刚插入的内容，避免值里又带占位符时无限循环
-    }
-}
+static constexpr const char* kSafetyNames[] = {"smoke", "gas", "fire", "flame"};
 
 }  // namespace
 
@@ -257,30 +249,36 @@ void DingTalkNotifier::NotifyEvent(const char* node_name, const char* event, con
     }
     const char* label = EventLabel(event);
     const char* where = (node_name != nullptr && node_name[0] != '\0') ? node_name : "未知节点";
-    const char* val = (value != nullptr && value[0] != '\0') ? value : "-";
+    const EventClass cls = ClassifyEvent(event);
 
     Pending msg;
     msg.is_alarm = false;
     CopyStr(msg.throttle_key, event, sizeof(msg.throttle_key));
 
     // title（通知栏文字）固定拼入关键词：钉钉自定义机器人开启“自定义关键词”后，
-    // 消息里不含关键词会被直接拒收（errcode 310000）。用户改模板时很可能把
-    // {keyword} 删掉，所以正文不依赖它，title 这一层是硬保障。
+    // 消息里不含关键词会被直接拒收（errcode 310000）。
     std::string title = cfg.keyword + " · " + label;
     CopyStr(msg.title, title.c_str(), sizeof(msg.title));
 
     char time_buf[32];
-    bool has_time = FormatLocalTime(time_buf, sizeof(time_buf));
-    std::string ip = LocalIp();
-    const char* tpl = cfg.tpl.empty() ? kDefaultTemplate : cfg.tpl.c_str();
-    int count = 0;
-    {
-        std::lock_guard<std::mutex> lock(mtx_);   // 计数表由多个上报方共享
-        count = BumpCountLocked(event);
+    const bool has_time = FormatLocalTime(time_buf, sizeof(time_buf));
+    // 正文按事件等级自动分档（不可配）：安全事件带数值与行动提示，恢复只告知结果，
+    // 日常事件尽量短——让每条消息的语气与它的紧急程度匹配。
+    std::string text = "### " + cfg.keyword + " · " + label + "\n\n";
+    text += std::string("- 位置：") + where + "\n";
+    if (cls == EventClass::kSafety && value != nullptr && value[0] != '\0') {
+        text += std::string("- 数值：") + value + "\n";
     }
-    std::string text = RenderTemplate(tpl, cfg.keyword.c_str(), label, val, where,
-                                      has_time ? time_buf : "-", ip.empty() ? "-" : ip.c_str(),
-                                      count);
+    if (has_time) {
+        text += std::string("- 时间：") + time_buf + "\n";
+    }
+    if (cls == EventClass::kSafety) {
+        std::string ip = LocalIp();
+        text += std::string("- 设备：") + (ip.empty() ? "-" : ip) + "\n";
+        text += "\n**请立即确认现场情况并撤离。**";
+    } else if (cls == EventClass::kRecovery) {
+        text += "\n已恢复正常，无需处理。";
+    }
     CopyStr(msg.text, text.c_str(), sizeof(msg.text));
 
     if (xQueueSend(queue_, &msg, 0) != pdTRUE) {  // 队列满即丢弃：宁可少一条，也不阻塞主任务
@@ -308,7 +306,7 @@ void DingTalkNotifier::NotifyAlarm(const char* label) {
     std::string title = cfg.keyword + " · AI 闹钟";
     CopyStr(msg.title, title.c_str(), sizeof(msg.title));
 
-    std::string text = "### " + cfg.keyword + " · AI 闹钟\n";
+    std::string text = "### " + cfg.keyword + " · AI 闹钟\n\n";
     text += std::string("- 提醒：") + what + "\n";
     char time_buf[32];
     if (FormatLocalTime(time_buf, sizeof(time_buf))) {
@@ -346,37 +344,20 @@ const char* DingTalkNotifier::EventLabel(const char* event) {
     return event;  // 未收录：原样显示事件名（数据驱动，新事件也能看懂是哪条）
 }
 
-std::string DingTalkNotifier::RenderTemplate(const std::string& tpl, const char* keyword,
-                                             const char* label, const char* value,
-                                             const char* where, const char* time, const char* ip,
-                                             int count) {
-    std::string out = tpl;
-    char count_buf[8];
-    snprintf(count_buf, sizeof(count_buf), "%d", count);
-    ReplaceAll(out, "{keyword}", keyword != nullptr ? keyword : "");
-    ReplaceAll(out, "{label}", label != nullptr ? label : "");
-    ReplaceAll(out, "{value}", value != nullptr ? value : "-");
-    ReplaceAll(out, "{where}", where != nullptr ? where : "-");
-    ReplaceAll(out, "{time}", time != nullptr ? time : "-");
-    ReplaceAll(out, "{ip}", ip != nullptr ? ip : "-");
-    ReplaceAll(out, "{count}", count_buf);
-    return out;
-}
-
-int DingTalkNotifier::BumpCountLocked(const char* event) {
-    for (int i = 0; i < count_count_; ++i) {
-        if (strcmp(count_keys_[i], event) == 0) {
-            return ++count_vals_[i];
+DingTalkNotifier::EventClass DingTalkNotifier::ClassifyEvent(const char* event) {
+    if (event == nullptr) {
+        return EventClass::kDaily;
+    }
+    // 恢复事件统一是 clear_<原事件>：先说“没事了”，不带任何警示语
+    if (strncmp(event, "clear_", 6) == 0) {
+        return EventClass::kRecovery;
+    }
+    for (const char* name : kSafetyNames) {
+        if (strcmp(name, event) == 0) {
+            return EventClass::kSafety;
         }
     }
-    if (count_count_ >= kMaxEvents) {
-        // 表满：不再新增（事件种类本来就少，满了也不影响推送）
-        return 1;
-    }
-    CopyStr(count_keys_[count_count_], event, kCountKeyLen);
-    count_vals_[count_count_] = 1;
-    ++count_count_;
-    return 1;
+    return EventClass::kDaily;   // motion / beam / hot / 未知事件：一行带过，不刷屏
 }
 
 DingTalkNotifier::Config DingTalkNotifier::Snapshot() const {
@@ -573,10 +554,6 @@ std::string DingTalkNotifier::ConfigJson() const {
     cJSON_AddNumberToObject(root, "gap", cfg_.gap_s);
     cJSON_AddBoolToObject(root, "alarm", cfg_.alarm);
     cJSON_AddBoolToObject(root, "events_all", cfg_.events_all);
-    // 模板：tpl 是实际生效的（空 = 用内置默认），tpl_default 给页面“恢复默认”按钮用
-    cJSON_AddStringToObject(root, "tpl", cfg_.tpl.c_str());
-    cJSON_AddStringToObject(root, "tpl_default", kDefaultTemplate);
-    cJSON_AddNumberToObject(root, "tpl_max", kMaxTemplateLen);
     cJSON* events = cJSON_AddArrayToObject(root, "events");
     for (int i = 0; i < count; ++i) {
         cJSON* item = cJSON_CreateObject();
@@ -646,16 +623,6 @@ std::string DingTalkNotifier::SaveFromJson(const std::string& json) {
     cJSON* c_alarm = cJSON_GetObjectItem(root, "alarm");
     if (c_alarm != nullptr && cJSON_IsBool(c_alarm)) {
         cfg.alarm = cJSON_IsTrue(c_alarm);
-    }
-    // 消息模板：空字符串 = 用内置默认（页面「恢复默认」就是提交空串）
-    cJSON* c_tpl = cJSON_GetObjectItem(root, "tpl");
-    if (c_tpl != nullptr && cJSON_IsString(c_tpl)) {
-        std::string tpl = c_tpl->valuestring;
-        if (tpl.size() > static_cast<size_t>(kMaxTemplateLen)) {
-            cJSON_Delete(root);
-            return ErrorJson("消息模板过长（上限 256 字节，中文约 85 字）");
-        }
-        cfg.tpl = tpl;
     }
     cJSON* c_gap = cJSON_GetObjectItem(root, "gap");
     if (c_gap != nullptr && cJSON_IsNumber(c_gap)) {
@@ -774,10 +741,6 @@ void DingTalkNotifier::LoadConfigLocked() {
         cfg_.events_all = false;
         cfg_.events_csv = ev;
     }
-    cfg_.tpl = settings.GetString("tpl", "");
-    if (cfg_.tpl.size() > static_cast<size_t>(kMaxTemplateLen)) {
-        cfg_.tpl.clear();   // NVS 里被改坏：回退内置模板，不让推送整体失败
-    }
 
     // 兜底：NVS 里存的可能是手工改坏的旧值，别让它把功能整体打死
     if (cfg_.keyword.empty()) {
@@ -801,7 +764,6 @@ void DingTalkNotifier::SaveConfigToNvs(const Config& cfg) {
     settings.SetBool("alarm", cfg.alarm);
     settings.SetInt("gap", cfg.gap_s);
     settings.SetString("ev", cfg.events_all ? "__all__" : cfg.events_csv);
-    settings.SetString("tpl", cfg.tpl);
 }
 
 void DingTalkNotifier::LoadSeenLocked() {
