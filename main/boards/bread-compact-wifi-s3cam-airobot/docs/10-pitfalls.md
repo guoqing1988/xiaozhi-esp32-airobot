@@ -773,3 +773,119 @@ CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=8
 - 日志时间戳乱序（`httpd_start failed` 早于 `error in listen`）说明是多线程异步打印，别按顺序推理因果。
 - "内存优化"类选项要读 Kconfig 依赖链：`SPIRAM_TRY_ALLOCATE_WIFI_LWIP` 换走的是 lwIP 缓冲，
   代价是 WiFi TX 静态化。功能少时看不出来，加了视频流/钉钉/相机后立刻爆。
+
+### 26. 一触发播报就 PANIC 重启（PSRAM 栈任务写 NVS，2026-12 修复）
+
+**现象**：开灯/遮挡红外触发播报后 0.2~0.6 秒整机重启；`kind=say` 收到、`播报开始: motion.mp3` 打出，
+紧接着就是重启横幅。放本地歌曲却**完全正常**。网页日志被环形缓冲截断（`已??`），一直拿不到 backtrace。
+
+**抓原始 backtrace 的方法**（必须这么抓，网页日志不可信）：
+
+```powershell
+python -c "import serial,time;s=serial.Serial('COM16',115200,timeout=0.5);..." > panic.log
+```
+
+拿到后按 `Guru Meditation` / `assert failed` 后的地址用 `addr2line` 解析：
+
+```bash
+xtensa-esp32s3-elf-addr2line -pfiaC -e build/xiaozhi.elf 0x4203498b 0x42036358
+```
+
+**真正的根因**（backtrace 解析结果）：
+
+```
+DingTalkNotifier::TaskLoop → FlushSeenIfDirty → Settings::SetString("seen")
+→ nvs_set_str → esp_flash_write → spi_flash_disable_interrupts_caches_and_other_cpu
+→ assert(esp_task_stack_is_sane_cache_disabled())
+```
+
+`dingtalk_task` 的栈是**分配在 PSRAM** 的（为了满足“新增功能不占内部 RAM”这条硬约束，
+用 `xTaskCreateWithCaps(..., MALLOC_CAP_SPIRAM)`）。而**写 flash 时必须关闭 cache**，
+一关 cache，PSRAM 就不可访问 —— 栈指针在 PSRAM 里，于是立刻 assert。
+
+**为什么“加钉钉之前一切正常”**：播报会顺带把事件推给钉钉，钉钉任务去把 `seen` 去重表落盘；
+只放歌不推钉钉，所以永远不触发。
+
+**修复**：`FlushSeenIfDirty()` 不再自己写 NVS，改成投递到主任务：
+
+```cpp
+std::string snapshot(csv);
+Application::GetInstance().Schedule([snapshot]() {
+    Settings settings("dingtalk", true);
+    settings.SetString("seen", snapshot);
+});
+```
+
+**教训 / 硬规则**
+
+- **栈在 PSRAM 的任务，绝不能做任何会关 flash cache 的事**：NVS 读写、`esp_flash_*`、
+  分区操作、OTA、`esp_partition_*`。这类操作必须回主任务（内部 RAM 栈）执行。
+- 同一条规则也适用于**跨线程调 `SetDeviceState()`**：`LocalMusicPlayer` 的播放线程栈在 PSRAM，
+  它在“播完回待机”时直接 `SetDeviceState(kDeviceStateIdle)` 同样会与主任务状态机打架
+  （已一并改成 `Application::GetInstance().Schedule()`）。
+- 现象有欺骗性：**短提示音必崩、长歌曲不崩** —— 因为歌曲没人等到播完就切走了，
+  而提示音每次都会执行到“播完回待机”那一步。
+- 排查顺序：`assert failed` 那行比 `Guru Meditation` 更有用，它直接给出函数名 + 行号。
+
+### 27. 节点天天「扫描中」、事件时有时无（把“跳信道”当兜底用错了，2026-12 修复）
+
+**现象**：节点日志每十几秒一条 `[信道] 扫描中...（还没收到主控广播）`；主控侧表现是
+**播报时有时无、报警延迟**，偶尔甚至“主控什么都收不到”。
+
+**两个错误叠在一起**：
+
+1. **失联判据贴得太近**：节点 8~12 秒收不到主控 beacon 就判定断线，回 hop 重扫 13 个信道（6.5 秒）。
+   但主控是 **STA + `WIFI_PS_MAX_MODEM`**，ESP-NOW 广播要等 DTIM 窗口才上射频，抖动几秒很常见
+   → 频繁误判。跳信道期间发出的包全落在**错误信道**上，成片丢。
+2. **“未锁定就不发”把链路彻底堵死**：为了省电/省队列，`evtTick()` 里加了 `if (!locked) return;`。
+   而 `locked` 只在 `onNewPeerCb()` 里置位 —— 一旦被置 false，`tx_peer`（广播对端）仍在、
+   能收到 beacon，但 `onNewPeerCb` 不再触发 → **永远回不来**，主控一条上行都收不到。
+
+**修复**：信道由主控告知，节点不再靠猜。
+
+- 主控 beacon 改成 **`@beacon <信道号>`**（`esp_wifi_get_channel` 读出的真实信道）；
+- 节点收到 beacon 就 `esp_wifi_set_channel` 跟随；**锁定后永不主动跳**，
+  只有 60 秒一包都没有才回 hop 兜底（正常永远走不到）；
+- `evtTick()` 的判断改成 `tx_peer == nullptr`（广播对端没建成功才不发），**不能用 `locked` 当开关**。
+
+**教训**
+
+- ESP-NOW **必须收发同信道**（IDF 示例就是双方 `esp_wifi_set_channel` 到同一个固定值）。
+  接收方是 STA 时信道由 AP 决定，**正确做法是发送方在报文里带上信道号**，接收方跟随；
+  “收不到就自己扫一圈”只能用于**首次发现**，不能当稳态心跳用。
+- 广播（`ff:ff:ff:ff:ff:ff`）**没有 ACK**，`sendData()` 返回 true 只代表“进了驱动队列”。
+  判断链路健康要看**主控单播的 beacon 是否持续到达**，而不是看发送返回值。
+- 任何“省事”的提前 return（`if (!locked) return;`）都要先想清楚：**这个标志由谁恢复？**
+  只能由“新对端事件”恢复的标志，一旦置 false 就是单向门。
+
+### 28. 没触发却一直播「厨房燃气泄漏」（DO 引脚悬空 = 低电平 = 触发，2026-12 修复）
+
+**现象**：节点 4 上电后日志反复出现
+
+```
+[燃气] 浓度 0（DO=LOW，超过电位器阈值）
+[燃气] 仍在报警（浓度 0），重复提醒
+[发送] 请求播放提示音：smoke.mp3
+```
+
+浓度是 **0**（干净空气）却判定超标，每 30 秒播一次。
+
+**根因**：MQ-2 与火焰模块都是 **LM393 比较器输出，低电平 = 触发**。
+`pinMode(pin, INPUT)` 没有上拉，**模块没接好/没供电时引脚悬空被读成 LOW**，
+固件就当成“一直有燃气/明火”。
+
+**修复**：两个 DO 引脚都改 `INPUT_PULLUP`。
+
+```cpp
+pinMode(PIN_GAS_DO, INPUT_PULLUP);
+pinMode(PIN_FLAME_DO, INPUT_PULLUP);
+```
+
+模块 DO 是推挽输出，接好时上拉不起作用、不影响真实读数；悬空时读 HIGH → 不误报。
+
+**同类坑的识别特征**：**数值与开关量自相矛盾**（浓度 0 却报警、温度正常却报高温）时，
+优先怀疑“这个开关量到底是不是真的接到了模块”，而不是去调阈值。
+`INPUT_PULLUP` 是零成本的兜底，所有“低电平=触发”的模块脚都该加上。
+
+**顺带**：MQ-2 电位器要在干净空气里拧到 `DO=HIGH`；模块必须 5V 供电（3V3 会灵敏度不足）；
+DO/AO 是 5V 域，必须 1kΩ 串 + 2kΩ 下分压后再进 GPIO。

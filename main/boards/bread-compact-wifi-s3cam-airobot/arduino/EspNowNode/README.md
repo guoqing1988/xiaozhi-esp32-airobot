@@ -17,7 +17,13 @@ ESP32-S3 节点固件，用 **arduino-esp32 核心自带**的 `ESP_NOW` 类（`E
 上电后**不连任何 AP**，直接在信道 1..13 之间每 **500ms** 跳一次，边跳边监听主控的 `@beacon`；
 收到就锁定当前信道、登记主控（日志 `[信道] 已锁定主控 …`），并立刻上报一次能力清单。
 之后每收到一次 beacon 就重报一次 `info` —— 主控重启后注册表是空的，靠这个自愈。
-锁定后 **5 秒**收不到主控任何包 → 判定失联，回到跳信道模式。
+**锁定后信道就跟着主控走**：主控的 beacon 内容是 `@beacon <信道号>`（它自己用 `esp_wifi_get_channel`
+读出来），节点收到后若与本机不同就 `esp_wifi_set_channel` 跟过去 —— 官方要求收发双方同信道，
+由发送方告诉接收方是最省事的做法，不用靠“收不到包就自己扫一圈”去猜。
+
+**稳态永不主动跳信道**：只有“从来没锁定过”才扫；锁定后即使十几秒没收到包也**原地等**
+（主控是 STA + WiFi 省电，广播会被 DTIM 推迟几百毫秒，抖动超十几秒很常见），
+真到 **60 秒**（`LOST_TIMEOUT_MS`）一包都没有才回 hop 兜底。
 
 > **为什么是 500ms**：主控稳态每 3000ms 广播一次，但它**一旦发现信道被 AP 换掉、或命令连续 3 次发不出去，
 > 就会进入 8 秒“快速窗口”，改成每 500ms 一条**。节点 500ms 一跳 → 一圈 13 个信道约 6.5 秒，
@@ -62,7 +68,10 @@ ESP32-S3 节点固件，用 **arduino-esp32 核心自带**的 `ESP_NOW` 类（`E
 **可靠性设计（改这里前先读）**：
 
 - 每条报文独立**连发 3 次**（间隔 150ms），主控按 `(kind, 名字)` 1 秒去重 ——
-  跨过主控待机时 `WIFI_PS_MAX_MODEM` 的 DTIM 漏包；
+  跨过主控待机时 `WIFI_PS_MAX_MODEM` 的 DTIM 漏包。
+  **`say` 也是 3 次，不能加长**：3 × 150ms = 0.45 秒必须小于主控的 1 秒去重窗口，
+  否则同一条播报会被主控当成多次事件、重复响好几遍（曾设成 8 次，现象就是“按一下按钮响好几声”）。
+  真正的持续提醒靠**节点侧每 30 秒重发一次 `say`**（见节点 4），而不是靠拉长连发；
 - 先入 **6 槽队列**（`TXQ_SIZE`）再发，**同键合并**（键 = `@n<id> <kind> <名字>`，只留最新）——
   否则抖动中的 `dist` 会把 `say`/`ok` 挤掉，现场表现为“播报时有时无”；
   队列满会丢最旧一条并打 `[警告] 上行队列已满，丢弃最旧一条`；
@@ -170,22 +179,28 @@ static const char kNodeName[] = "客厅灯";     // AI 与语音里对它的称�
 
 ## 接线
 
-节点 1 与节点 2 的**引脚编号刻意做成一致**（都占用 GPIO4/5/6/7/15），但接的器件不同；
-**节点 3 叫「我的家」**（一台设备接全部四个传感器）：RGB 与超声波沿用同样的 GPIO4/5/6/7/15，
-DHT11 与红外避障模块因 GPIO4/5 已被 RGB 占用，改用 **GPIO16 / GPIO17**；
-**节点 4「厨房」**不接灯也不接超声波，只用 **GPIO1 / GPIO2（ADC1 模拟）+ GPIO4 / GPIO5（数字）**。
+**所有节点的信号脚只用 ESP32-S3 开发板的右排排针**（DevKitC-1 的 J3），左排只用来取 3V3 / 5V / GND。
+右排可用的普通脚只有 **1/2（ADC1）、38/39/40/41/42（可 PWM）、47/21**——已避开 0/45/46（strapping）、
+43/44（UART0）、19/20（USB）、33~37（OCT PSRAM）、48（板载 RGB）。
+
+节点 1 与节点 2 的**引脚编号刻意做成一致**（都占用 GPIO42/41/40/39/38），但接的器件不同；
+**节点 3 叫「我的家」**（一台设备接全部四个传感器）：RGB 与超声波沿用同样的 GPIO42/41/40/39/38，
+DHT11 与红外避障模块因 42/41 已被 RGB 占用，改用 **GPIO47 / GPIO21**；
+**节点 4「厨房」**不接灯也不接超声波，只用 **GPIO1 / GPIO2（ADC1 模拟）+ GPIO39 / GPIO38（数字）**。
 
 ### 节点 1「客厅灯」：RGB 灯 + HC-SR04 超声波
 
-![节点 1 接线图](wiring-node1.svg)
+![节点 1 接线图](wiring-node1.png)
+
+> 矢量版（打印/放大用，不失真）：[wiring-node1.svg](wiring-node1.svg)
 
 | 元件 | 元件引脚 | 接到 ESP32-S3 | 说明 |
 |---|---|---|---|
 | RGB 模块（4 线共阳） | **+**（公共阳极） | 3V3 | 4 线模块**没有独立 GND 脚**，`+` 就是公共端 |
-| | R / G / B | GPIO4 / GPIO5 / GPIO6 | 三通道 PWM（`ledc`）调色、调亮度 |
+| | R / G / B | GPIO42 / GPIO41 / GPIO40 | 三通道 PWM（`ledc`）调色、调亮度 |
 | HC-SR04（**宽电压 3.3–5V 版**） | VCC | **3V3** | 用 3.3V 供电，ECHO 输出也是 ~3.3V，可直连 |
-| | TRIG | GPIO7 | 3.3V 一般能触发；若串口一直报 `[距离] 无回波`，再给 TRIG 加电平转换 |
-| | ECHO | **GPIO15（直连）** | 3.3V 供电时 ECHO ≈ 3.3V，**无需分压**；改用 5V 供电则必须先分压 |
+| | TRIG | GPIO39 | 3.3V 一般能触发；若串口一直报 `[距离] 无回波`，再给 TRIG 加电平转换 |
+| | ECHO | **GPIO38（直连）** | 3.3V 供电时 ECHO ≈ 3.3V，**无需分压**；改用 5V 供电则必须先分压 |
 | | GND | GND | |
 
 > **RGB 极性**：固件默认 `RGB_COMMON_ANODE 1` = **共阳**（低电平点亮），即 4 线模块的 `+` 接 3V3。
@@ -193,8 +208,8 @@ DHT11 与红外避障模块因 GPIO4/5 已被 RGB 占用，改用 **GPIO16 / GPI
 > 现象是“颜色反相 / 关不掉”就是极性接反了。
 >
 > **超声波：供电电压决定 ECHO 能不能直连（别接错）**
-> - **3.3V 供电（宽电压模块，推荐，本演示用这个）**：`VCC→3V3`，`ECHO→GPIO15` **直连**，不需要电阻；
-> - **5V 供电（或模块是 5V-only 版）**：`VCC→5V`，`ECHO` 必须串 1kΩ 并对地 2kΩ 分压（约 3.3V）后再进 `GPIO15`，
+> - **3.3V 供电（宽电压模块，推荐，本演示用这个）**：`VCC→3V3`，`ECHO→GPIO38` **直连**，不需要电阻；
+> - **5V 供电（或模块是 5V-only 版）**：`VCC→5V`，`ECHO` 必须串 1kΩ 并对地 2kΩ 分压（约 3.3V）后再进 `GPIO38`，
 >   直接接 5V 会顶开 GPIO 内部 ESD 钳位二极管、把电流灌进 3.3V 轨（表现可能是 WiFi 不稳 / 偶发重启）；
 > - **HC-SR04P（3.3V 版）**：接法与第一条相同，模块本身就按 3.3V 设计。
 >
@@ -202,18 +217,20 @@ DHT11 与红外避障模块因 GPIO4/5 已被 RGB 占用，改用 **GPIO16 / GPI
 
 ### 节点 2「玄关感应」：DHT11 + 红外避障模块
 
-![节点 2 接线图](wiring-node2.svg)
+![节点 2 接线图](wiring-node2.png)
+
+> 矢量版（打印/放大用，不失真）：[wiring-node2.svg](wiring-node2.svg)
 
 | 元件 | 元件引脚 | 接到 ESP32-S3 | 说明 |
 |---|---|---|---|
 | DHT11（3 线模块） | VCC | 3V3 | 模块自带上拉电阻 |
-| | DATA | GPIO4 | 单总线；固件按 `DHT11` 类型读（≤ 1Hz，5 秒一次） |
+| | DATA | GPIO42 | 单总线；固件按 `DHT11` 类型读（≤ 1Hz，5 秒一次） |
 | | GND | GND | |
 | 红外避障模块（FC-51 类） | VCC | 3V3 | 支持 3.3–5V；只取数字输出，不用 ADC |
-| | OUT（有的丝印 `DO`） | GPIO5 | **低电平 = 检测到障碍**（触发播报 `beam.mp3`） |
+| | OUT（有的丝印 `DO`） | GPIO41 | **低电平 = 检测到障碍**（触发播报 `beam.mp3`） |
 | | GND | GND | |
 | | EN（若有第 4 脚） | 3V3 或悬空 | 使能脚，不接也能工作 |
-| RGB 灯 | — | **不接** | 本节点无灯；GPIO6 悬空 |
+| RGB 灯 | — | **不接** | 本节点无灯；GPIO40 悬空 |
 
 > **红外避障模块的使用要点**（它和激光“对射”完全不同，是**反射式近距离**检测）：
 > - **有效距离 2~30cm**，是“贴近检测”不是测距：手/物体靠近才触发；
@@ -230,7 +247,9 @@ DHT11 与红外避障模块因 GPIO4/5 已被 RGB 占用，改用 **GPIO16 / GPI
 
 ### 节点 3「我的家」：四个传感器全接在一台板子上（只有一块板时用这个）
 
-![节点 3 接线图](wiring-node3.svg)
+![节点 3 接线图](wiring-node3.png)
+
+> 矢量版（打印/放大用，不失真）：[wiring-node3.svg](wiring-node3.svg)
 
 一台 ESP32-S3 同时接 RGB 灯 + 超声波 + DHT11 + 红外避障，
 **带一块板就能演完全部三个场景**（人来开灯并播报、温度告警、遮挡播报）。
@@ -238,20 +257,20 @@ DHT11 与红外避障模块因 GPIO4/5 已被 RGB 占用，改用 **GPIO16 / GPI
 | 元件 | 元件引脚 | 接到 ESP32-S3 | 说明 |
 |---|---|---|---|
 | RGB 模块（4 线共阳） | **+** | 3V3 | 同节点 1 |
-| | R / G / B | GPIO4 / GPIO5 / GPIO6 | |
+| | R / G / B | GPIO42 / GPIO41 / GPIO40 | |
 | HC-SR04（宽电压 3.3–5V） | VCC | 3V3 | 3.3V 供电，ECHO 可直连（同节点 1） |
-| | TRIG | GPIO7 | |
-| | ECHO | GPIO15 | 3.3V 供电时无需分压 |
+| | TRIG | GPIO39 | |
+| | ECHO | GPIO38 | 3.3V 供电时无需分压 |
 | | GND | GND | |
 | DHT11 | VCC / GND | 3V3 / GND | |
-| | DATA | **GPIO16** | **换了脚**：GPIO4 已被 RGB 的 R 占用 |
+| | DATA | **GPIO47** | **换了脚**：GPIO42 已被 RGB 的 R 占用 |
 | 红外避障模块 | VCC / GND | 3V3 / GND | 低电平有效（同节点 2） |
-| | OUT | **GPIO17** | **换了脚**：GPIO5 已被 RGB 的 G 占用 |
+| | OUT | **GPIO21** | **换了脚**：GPIO41 已被 RGB 的 G 占用 |
 | | EN（若有） | 3V3 或悬空 | |
 
-> **从节点 2 搬线时注意**：DHT11 与红外避障的线要从 GPIO4/5 **挪到 GPIO16/17**，
+> **从节点 2 搬线时注意**：DHT11 与红外避障的线要从 GPIO42/41 **挪到 GPIO47/21**，
 > 否则现象是“温度读不出来 + 灯颜色乱跳”（同两个引脚被 RGB 的 PWM 和传感器抢夺）。
-> 这两个脚在 S3 上都是普通 IO，不撞 flash / PSRAM / USB。
+> 47/21 都是普通 IO，不撞 flash / PSRAM / USB，也在右排。
 >
 > 固件侧 `NODE_ID 3` 的能力表有 4 个能力（`light`/`dist`/`temp`/`beam`），
 > `info` 报文实测 **194B**，未超主控 200B 单包上限；因此主控 `kMaxCaps` 已从 3 提到 4。
@@ -265,22 +284,40 @@ DHT11 与红外避障模块因 GPIO4/5 已被 RGB 占用，改用 **GPIO16 / GPI
 > ✅ **本节的接线与语义已固化到固件**：节点 4 的硬件代码单独放在 **`node4_kitchen.h`**，
 > 主文件 `EspNowNode.ino` 只在 `NODE_ID == 4` 时 `#include` 它；主控侧依然**零改动**（节点自描述能力）。
 
-![节点 4 接线图](wiring-node4.svg)
+![节点 4 接线图](wiring-node4.png)
+
+> 矢量版（打印/放大用，不失真）：[wiring-node4.svg](wiring-node4.svg)
 
 | 元件 | 元件引脚 | 接到 ESP32-S3 | 说明 |
 |---|---|---|---|
 | MQ-2 烟雾/可燃气模块 | **VCC** | **5V（板子的 5V / VIN 脚）** | 加热丝按 5V 标定，峰值约 150~180mA；**别用板载 3V3 给它供电**（压降/发热，读数整体偏低） |
 | | GND | GND | |
-| | **DO** | **GPIO4**（串 1kΩ + 对地 2kΩ 分压） | 电位器调触发阈值；**低电平 = 浓度超过阈值**（LM393 比较器）。5V 供电时 DO 高电平是 5V，**必须分压**才进 GPIO |
+| | **DO** | **GPIO39**（串 1kΩ + 对地 2kΩ 分压） | 电位器调触发阈值；**低电平 = 浓度超过阈值**（LM393 比较器）。5V 供电时 DO 高电平是 5V，**必须分压**才进 GPIO |
 | | **AO** | **GPIO1 / ADC1_CH0**（同样 1k/2k 分压） | 模拟量（浓度趋势）；5V 供电时 AO 最高也是 5V，同样要分压 |
 | 火焰传感器（KY-026 类，4 针） | **VCC** | **3V3** | 3.3V 供电时 DO/AO 都不超压，**省掉分压** |
 | | GND | GND | |
-| | **DO** | **GPIO5** | 电位器调灵敏度；**低电平 = 检测到火焰** |
+| | **DO** | **GPIO38** | 电位器调灵敏度；**低电平 = 检测到火焰** |
 | | **AO** | **GPIO2 / ADC1_CH1** | 红外强度模拟量，可选（只用 DO 也能跑） |
+
+#### 本地报警硬件（可选，不接也能跑）
+
+| 元件 | 元件引脚 | 接到 ESP32-S3 | 说明 |
+|---|---|---|---|
+| 轻触按钮（模拟**烟雾**异常） | 一脚 / 另一脚 | **GPIO40 / GND** | 按下 = 拉低（`INPUT_PULLUP`）。点一下就走与 MQ-2 完全相同的链路：`queueEvt("smoke","99")` + `queueSay("smoke")` + 蜂鸣 |
+| 轻触按钮（模拟**火焰**异常） | 一脚 / 另一脚 | **GPIO41 / GND** | 同上，事件名 `flame` |
+| 有源蜂鸣器（2 脚） | + / − | **GPIO42 / GND** | 传感器报警或按钮触发时响 **3 秒**（`BUZZER_ALARM_MS`）。无源蜂鸣器把 `BUZZER_ACTIVE` 改成 `0`（改用 `tone()` 2kHz 驱动） |
+
+> **蜂鸣器声音小是硬件问题，软件加不了音量**：ESP32-S3 单脚安全电流约 20mA，有源蜂鸣器要 30mA+，
+> 直连 GPIO 又只有 3.3V → 声音必然发闷。**加一级 NPN 三极管**（S8050/2N2222）：
+> `GPIO42 → 1kΩ → 基极`，`发射极 → GND`，蜂鸣器 `+ → 5V(VIN)`、`− → 集电极`。
+> 这样是 5V 满幅驱动，响度差一个数量级。
+
+> 三个引脚都还在右排。按钮只是“假装检测到了”，**不修改** `smoke_alarm` / `last_flame` 真实告警状态；
+> 主控侧收到的事件与真实报警一模一样，因此可以拿它验证语音抢占播报、蜂鸣和钉钉推送整条链路。
 
 > **为什么模拟脚只能用 GPIO1 / GPIO2**：ESP32-S3 的 **ADC2（GPIO11~GPIO20）在 WiFi 打开时不可用**，
 > 而本节点全程跑 ESP-NOW（射频一直开着）→ 模拟量只能走 **ADC1（GPIO1~GPIO10）**。
-> 所以这两个脚不能像节点 3 那样随便挪到 GPIO16/17。
+> 所以这两个脚不能像节点 3 那样随便挪到 GPIO47/21（那两个不是 ADC1）。
 
 > **MQ-2 的三条硬要点**：
 > - **必须预热**：上电后读数会一路往下漂，**约 3 分钟**才稳（长期精度还要老化 24~48 小时）。
@@ -309,7 +346,7 @@ DHT11 与红外避障模块因 GPIO4/5 已被 RGB 占用，改用 **GPIO16 / GPI
 | 位置 | 内容 |
 |---|---|
 | `node4_kitchen.h` 顶部 | 可调宏：`GAS_ACTIVE_LOW 1`、`FLAME_ACTIVE_LOW 1`、`GAS_WARMUP_MS 180000`、`GAS_TRIGGER 60`、`GAS_RELEASE 40`、`GAS_FULL_SCALE_MV 1500`、`GAS_PERIOD_MS 200`、`FLAME_PERIOD_MS 50` 等 |
-| `node4_kitchen.h` 引脚 | `PIN_GAS_DO 4` / `PIN_GAS_AO 1` / `PIN_FLAME_DO 5` / `PIN_FLAME_AO 2`；`kitchenSetup()` 里 `pinMode(..., INPUT)` + AO 用 `analogSetPinAttenuation(..., ADC_11db)` |
+| `node4_kitchen.h` 引脚 | `PIN_GAS_DO 39` / `PIN_GAS_AO 1` / `PIN_FLAME_DO 38` / `PIN_FLAME_AO 2`；`kitchenSetup()` 里两个 DO 都是 **`INPUT_PULLUP`**（见下方“悬空误报警”），AO 用 `analogSetPinAttenuation(..., ADC_11db)` |
 | `node4_kitchen.h` 采样 | `gasTick()`（200ms）、`flameTick()`（50ms）、`kitchenTick()`（主 `loop()` 的钩子） |
 | `node4_kitchen.h` 能力 | `capSmokeRead()` / `capFlameRead()`（只返回缓存值，不在 handler 里采样） |
 | `EspNowNode.ino` 能力表 | 2 个能力（`info` 报文远小于 200B，不占用主控 `kMaxCaps = 4` 的额度） |
@@ -328,13 +365,22 @@ static const char kNodeName[] = "厨房";
 - `gasTick()`，周期 **200ms**：`analogReadMilliVolts(PIN_GAS_AO)` 取电压 → 减去预热期建立的“干净空气基线” →
   归一到 **0~100**（EMA 平滑）；变化 ≥5 或 10 秒保活才 `evt smoke`；DO 低电平（且已过预热）→ 告警，
   迟滞 `GAS_TRIGGER = 60 / GAS_RELEASE = 40`，触发时 `say smoke`；
-- `flameTick()`，周期 **50ms**：连读两次一致才认（去抖），**只在边沿**发 `evt flame 0/1`；`1` 时 `say flame`；
+- `flameTick()`，周期 **50ms**：连读两次一致才认（去抖），变化时发 `evt flame 0/1`，由 0→1 时 `say flame`；
   上电首帧只记录、不播报（同 `laserTick()`）；
+- **持续报警会重复提醒**（2026-12）：`smoke_alarm` / `last_flame == 1` 期间，每 `ALARM_REPEAT_MS`（**30 秒**）
+  再发一次 `say` + 蜂鸣一次，直到解除 —— 只喊一声的话，那条报文丢了（信道抖动/主控正在说话/主控重启）
+  就等于**一直有燃气却一直静默**。30 秒必须大于主控的 10 秒冷却，否则会被主控直接丢掉；
+- **明火状态每 10 秒保活重报** `evt flame 1`：只在边沿上报的话，丢一条主控就永远显示“无火焰”；
+- **DO 引脚必须 `INPUT_PULLUP`**（2026-12 修）：MQ-2/火焰模块都是“低电平=触发”，模块没接好或没供电时
+  引脚悬空会被读成 LOW → 固件当成“一直有燃气/明火”，现象是**没触发却每 30 秒播一次厨房燃气泄漏**。
+  模块 DO 是推挽输出，接好时上拉不起作用，不影响真实读数；
 - 预热期（`GAS_WARMUP_MS`，默认 3 分钟）**只上报不告警**：基线用慢速 EMA 跟随漂移，预热结束后冻结；
-- 接线示意图：`wiring-node4.svg`（本目录）；
+- 接线示意图：`wiring-node4.png` / `wiring-node4.svg`（本目录，前者位图、后者矢量）；
 - 提示音：把 `smoke.mp3`（「厨房检测到烟雾或可燃气，请立即检查并开窗通风。」）与
   `flame.mp3`（「检测到明火，请立即关火并检查灶台。」）上传到 TF 卡 `/sdcard/announce/`
-  （网页「歌曲管理」→ 上传，`POST /upload?dir=announce&name=smoke.mp3`）。
+  （网页「提示音（传感器播报）」表格里直接点这两行的「上传」，文件名自动固定并转码）。
+  仓库里带有转好的成品：`docs/默认语音/smoke.mp3`、`docs/默认语音/flame.mp3`（44.1kHz 单声道 128kbps）。
+  **没上传也不会静默**：主控 `Announce()` 拿不到文件会回退内置提示音 `OGG_EXCLAMATION`。
   `say` 名字 **≤15 字符**、主控对同一 (节点, 名字) 有 **10 秒冷却**，`smoke` / `flame` 都合规。
 
 #### 应看到的日志与验证
@@ -354,35 +400,70 @@ static const char kNodeName[] = "厨房";
 
 ## 编译与烧录
 
-```bash
-cd main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
+**最短路径（只有第 1 步需要改文件）**
 
+1. 打开 `EspNowNode.ino` 第 39 行，把 `#define NODE_ID` 改成要烧的节点号（1/2/3/4）——**整个工程只改这一处**；
+2. 查端口：`arduino-cli board list`（Windows 是 `COMx`，macOS 是 `/dev/cu.usbserial-XXXX`）；
+3. 一条命令编译 + 烧录：
+
+```bash
+# 在仓库根目录执行（不需要 cd 进节点目录，sketch 目录作为参数传进去）
+# -v = 打印完整过程（编译每个文件、链接、擦除、写 flash 进度、校验、复位）
+"/d/Program Files/Arduino CLI/arduino-cli.exe" compile --upload -p COM5 -v \
+    --fqbn esp32:esp32:esp32s3 main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
+
+# 想把过程存成文件（PowerShell）：命令末尾加 2>&1 | Tee-Object flash.log
+# Git Bash / macOS：命令末尾加 2>&1 | tee flash.log
+```
+
+4. 看日志（新开一个窗口，烧完自动复位）：
+
+```bash
+"/d/Program Files/Arduino CLI/arduino-cli.exe" monitor -p COM5 -c baudrate=115200
+# 退出：Ctrl+C；等价于 Arduino IDE 的串口监视器（115200）
+```
+
+`-v` 输出里正常会依次看到：`Compiling sketch...` → `Linking everything together...` →
+`Sketch uses … bytes (xx%) of program storage space` → `Chip is ESP32-S3` → `Writing at 0x…` 进度 →
+`Hash of data verified` → `Hard resetting`。**卡在哪一行就说明哪一步失败**（比如卡在 `Connecting...` 就是串口/下载模式问题）。
+
+不加 `-v` 时只打印一行结果（成功或错误），现场排错建议始终带 `-v`。
+
+> 烧录报 `Failed to connect` / `port busy`：先把串口监视器关掉（同一个口不能同时被两个程序占）；
+> 仍不行就按住板上的 **BOOT** 再点 **RST** 进下载模式。
+
+<details>
+<summary>分步命令与各节点的差异（点开）</summary>
+
+```bash
+# 在仓库根目录执行
 # 先查端口：Windows 是 COMx，macOS 是 /dev/cu.usbserial-XXXX
 arduino-cli board list
 
 # 节点 1（客厅灯：RGB + 超声波）—— 把文件顶部 #define NODE_ID 改成 1 后重新编译烧录
-arduino-cli compile --fqbn esp32:esp32:esp32s3 .
-arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX .
+arduino-cli compile -v --fqbn esp32:esp32:esp32s3 main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
+arduino-cli upload  -v --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
 
-# 编译 + 上传一条命令走完（Windows 示例，端口换成实际的；想看详细编译日志再加 -v）
-arduino-cli compile --upload -p COM11 --fqbn esp32:esp32:esp32s3 .
+# 编译 + 上传一条命令走完（Windows 示例，端口换成实际的；-v 打印完整过程）
+arduino-cli compile --upload -p COM11 -v --fqbn esp32:esp32:esp32s3 main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
 
 # 节点 2（玄关感应：DHT11 + 红外避障）—— 把 #define NODE_ID 改成 2 后重新编译烧录
-arduino-cli compile --fqbn esp32:esp32:esp32s3 .
-arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX .
+arduino-cli compile -v --fqbn esp32:esp32:esp32s3 main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
+arduino-cli upload  -v --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
 
 # 节点 3（我的家：四个传感器接在同一块板）—— 把 #define NODE_ID 改成 3 后重新编译烧录
-#   ⚠️ 节点 3 的 DHT11/红外避障接 GPIO16/17（不是节点 2 的 4/5），接线见上节
+#   ⚠️ 节点 3 的 DHT11/红外避障接 GPIO47/21（不是节点 2 的 42/41），接线见上节
 #   ⚠️ 节点 3 有 4 个能力，主控侧 kMaxCaps 需为 4（本仓库已是 4）
-arduino-cli compile --fqbn esp32:esp32:esp32s3 .
-arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX .
+arduino-cli compile -v --fqbn esp32:esp32:esp32s3 main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
+arduino-cli upload  -v --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
 
 # 节点 4（厨房：MQ-2 烟雾 + 火焰）—— 把 #define NODE_ID 改成 4 后重新编译烧录
 #   实现文件是 node4_kitchen.h（由 .ino 在 NODE_ID == 4 时 include），零第三方库
 #   ⚠️ MQ-2 的 DO/AO 必须 1kΩ 串 + 2kΩ 对地分压（5V → 3.3V），接线见上节
-arduino-cli compile --fqbn esp32:esp32:esp32s3 .
-arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX .
+arduino-cli compile -v --fqbn esp32:esp32:esp32s3 main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
+arduino-cli upload  -v --fqbn esp32:esp32:esp32s3 -p /dev/cu.usbserial-XXXX main/boards/bread-compact-wifi-s3cam-airobot/arduino/EspNowNode
 ```
+</details>
 
 ### 构建目录与缓存（编译报异常错时先看这里）
 
@@ -515,6 +596,41 @@ static const uint8_t kLmk[16] = "xiaozhi-lmk-01";
 ```
 
 不一致的现象是「**完全收不到任何包**」（不是偶发失败、不是部分功能异常），排查时优先核对这两处。
+
+## 怎么测：三层定位法（先把范围缩到一段，再查细节）
+
+出问题**永远按这个顺序**查，不要一上来就在主控侧猜。
+
+| 层 | 看哪里 | 正常表现 | 不正常说明 |
+|---|---|---|---|
+| ① 节点串口 | 节点 USB 串口，**115200** | `[信道] 扫描中…` → `[信道] 已锁定主控` → `[收到]`/`[发送]` | 卡在哪一步就是那一段坏了（见下表） |
+| ② 主控网页 | `http://<设备IP>/` → 「调试日志」，筛 `ESP-NOW` | 每个动作都有 `收到节点N消息: kind=…` | 只有 `链路事件(cmdfail)` = 7 秒没回执 |
+| ③ AI 对话 | 问「家里有哪些设备」（走 `self.home.devices`） | `online: true`、`info_seen: true` | 少了设备 → 说明 ①/② 没过 |
+
+**卡在 ① 的哪一步**
+
+| 停在 | 含义 | 查什么 |
+|---|---|---|
+| `扫描中…` 一直不停 | 没找到主控 beacon | 主控没开机 / 没连 WiFi / `kPmk`/`kLmk` 不一致 |
+| `已锁定主控` 后反复 `与主控失联` | 信道在变，或主控内存枯竭 | 主控 `free sram`（板级 README 踩坑 25）；路由器自动换信道 |
+| 有 `[收到]`、没 `[发送]` | 命令解析失败 | 能力名/动作名拼错，回的是 `err unknown-cap` / `err unknown-action` |
+| `[发送]` 带 `发送失败` | 射频发送失败 | 距离/干扰；主控处于待机省电模式 |
+
+**逐节点动作清单**（具体预期值见下面「真机验证」）
+
+| ID | 手动作 | 预期 |
+|---|---|---|
+| 1 | 手遮超声波 <30cm（灯是灭的） | 自动开灯 + 播报；拿开 30 秒自动灭 |
+| 1 | 问「客厅距离多少」 | 数值与实测差 ≤3cm |
+| 2 | 手挡红外（2~30cm） | 播报 `beam.mp3`；问「室内多少度」返回温湿度 |
+| 3 | 上面两套都接在同一块板 | 1 + 2 的动作同时成立 |
+| 4 | 预热 3 分钟后放气/点火 | 播报 `smoke.mp3` / `flame.mp3`；气散/移开后解除 |
+| 4 | **点 GPIO40 按钮**（无传感器也能验） | 与真实烟雾完全一样：播报 + 蜂鸣 3 秒 + 钉钉推送 |
+| 4 | **点 GPIO41 按钮** | 同上，走 `flame` |
+| 4 | 让 AI 一直说话，再点按钮 | 说话被切断 → 转报警（P0 抢占，见板级 `docs/06`） |
+
+> 判据一句话：**节点串口日志是最先断的地方**。主控侧所有异常（AI 说没设备、控制无响应、播报时有时无），
+> 都先在节点串口确认“它到底有没有发出去”。
 
 ## 排错
 

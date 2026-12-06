@@ -94,7 +94,11 @@ markdown 消息，`title` 与 `text` 里都含关键词（钉钉安全设置要�
 
 闹钟版：`### 监控报警 · AI 闹钟` + `- 提醒：喝水`。
 
-事件名 → 中文（未收录的事件名原样显示）：`smoke`/`gas` 疑似燃气泄漏、`fire` 检测到明火、`motion` 检测到有人活动、`hot` 温度过高、`beam` 检测到障碍物、`door` 门被打开、`water` 检测到漏水。
+事件名 → 中文（未收录的事件名原样显示）：`smoke`/`gas` 疑似燃气泄漏、`fire`/`flame` 检测到明火、`motion` 检测到有人活动、`hot` 温度过高、`beam` 检测到障碍物、`door` 门被打开、`water` 检测到漏水。
+
+> `flame` 是节点 4（厨房）上报的真实事件名，映射在**两处**必须同步：固件 `dingtalk_notifier.cc` 的 `kEventLabels`
+> （推送正文用）和网页 `web/index.html` 的 `DT_EVENT_LABELS`（勾选项显示用）。只改一处会出现
+> 「勾选项显示 flame、推送正文却是 flame」的不一致。
 
 ### 实现要点（改代码前先看）
 

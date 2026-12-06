@@ -122,6 +122,10 @@
 | 板载 RGB LED | GPIO48 |
 | BOOT 按钮 | GPIO0 |
 
+> **外接 BOOT 按键（面包板 DIY）**：GPIO0 靠芯片内部 45kΩ 上拉，轻触开关一端接 **GPIO0**、另一端直接接 **GND** 即可，**无需外部电阻**；
+> 按住再上电才进下载模式（日常运行不要按）。若杜邦线很长/接触差导致上电误进下载模式，再补 10kΩ 上拉到 3.3V。
+> 接线图：**[arduino/MecanumRobot/wiring_gpio0_uart.svg](../arduino/MecanumRobot/wiring_gpio0_uart.svg)**（`.png` 为位图预览）。
+
 ## 与官方教程的差异（改动点）
 
 1. **功放引脚已换**：DIN/BCLK/LRC 由 `39/40/41` → **`3/14/46`**，原脚让给板载 TF 卡。

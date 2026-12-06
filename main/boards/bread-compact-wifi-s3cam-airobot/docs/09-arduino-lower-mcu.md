@@ -24,6 +24,7 @@ main/boards/bread-compact-wifi-s3cam-airobot/arduino/MecanumRobot/MecanumRobot.i
 ### 与 ESP32 连接
 
 > 接线图（电池 / 供电 / 分压电阻 / 信号全图）：**[arduino/MecanumRobot/wiring_esp32s3_uno.svg](../arduino/MecanumRobot/wiring_esp32s3_uno.svg)**（同目录 `.png` 为位图预览）。
+> 下载模式按键（GPIO0 10kΩ 上拉）+ 串口直连/分压细图：**[wiring_gpio0_uart.svg](../arduino/MecanumRobot/wiring_gpio0_uart.svg)**。
 
 | Arduino ←→ ESP32 | 说明 |
 |---|---|
@@ -43,6 +44,7 @@ UNO D1(TX) ──[ 5kΩ ]──┬── GPIO44 (ESP32 RX)
 ```
 
 - 分压 = 5V × 10k ÷ (5k+10k) ≈ **3.3V**；**5kΩ 在上臂（靠 UNO TX）、10kΩ 在下臂（接 GND）**——装反只到 1.67V，不烧但收不到数据。
+- **手上只有 10kΩ 时**：上臂 1 只 10kΩ、下臂 2 只 10kΩ **串联**（20kΩ）→ 5V×20k÷30k = **3.33V**，3 只电阻全用上。两只电阻都放 ESP32 这端也行，只要节点到 GPIO44 的线短。
 - **只串一个电阻降不了压**：ESP32 输入是高阻，串电阻不产生分压，仍会灌 5V（靠内部 ESD 钳位硬扛，超 3.6V 绝对最大值）。必须两只电阻分压，或直接用 BSS138 / TXS0108E 电平转换模块。
 - 反方向 `ESP32 GPIO43(3.3V) → UNO D0(RX)` 可直连（UNO 高电平门限约 3.0V）。
 

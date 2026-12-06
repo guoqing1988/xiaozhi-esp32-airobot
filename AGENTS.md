@@ -32,6 +32,10 @@ Read the closest existing implementation before adding a new one. Prefer the nar
 - Treat camera, backlight, display, LED, battery, and similar capabilities as optional.
 - Change runtime state through `Application::SetDeviceState()` and the state machine.
 - Callbacks may run outside the main task. Schedule application mutations with `Application::Schedule()` or event bits.
+- Tasks whose stack lives in PSRAM (`xTaskCreateWithCaps(..., MALLOC_CAP_SPIRAM)`) must never touch flash:
+  no NVS read/write, `esp_flash_*`, `esp_partition_*`, or OTA. Writing flash disables the cache, which makes a
+  PSRAM stack inaccessible and trips `assert(esp_task_stack_is_sane_cache_disabled())`. Hand such work to the
+  main task via `Application::Schedule()`.
 - Do not block the main event loop or audio tasks. Avoid unbounded queues and repeated large allocations in audio paths.
 - Do not add `ESP_LOG*`/`printf`/`Serial.print` diagnostics casually. The log console shares a UART with board peripherals and, on boards driving a subordinate MCU, with the command link (e.g. `bread-compact-wifi-s3cam-airobot` sends `@`-prefixed commands over UART0), so log output delays or interleaves control commands. Report failures through return values, MCP results, or HTTP/WS responses; remove any temporary log added while debugging before finishing.
 - Keep shared message semantics in `Protocol`; verify both transports when changing its contract.

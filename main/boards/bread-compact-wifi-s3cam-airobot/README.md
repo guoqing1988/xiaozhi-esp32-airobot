@@ -20,21 +20,22 @@
 | 03 | [Web 控制页](docs/03-web-control.md) | `http://<设备IP>/` 功能总览 |
 | 04 | [TF 卡本地音乐](docs/04-tfcard-music.md) | 歌曲准备、LRC 歌词、转码、网页上传、传感器提示音 |
 | 05 | [摄像头、拍照与相册](docs/05-camera.md) | 画面翻转、MJPEG 实时视频流、`ALLOW_JPEG_INPUT` 配置、网页拍照、照片相册排查 |
-| 06 | [网络状态与 ESP-NOW](docs/06-espnow-and-network.md) | IP/SSID/信号查询、ESP-NOW 居家设备、演示剧本与排错 |
+| 06 | [网络状态与 ESP-NOW](docs/06-espnow-and-network.md) | IP/SSID/信号查询、ESP-NOW 居家设备、**事件优先级（P0 安全抢占播报）**、演示剧本与排错 |
 | 07 | [AI 闹钟与钉钉报警](docs/07-alarm-and-dingtalk.md) | 闹钟类型、网页管理、持久化、钉钉 Webhook 推送 |
 | 08 | [待机大时钟与时钟字体](docs/08-clock-and-fonts.md) | 时钟主题与开关、LVGL 字体生成与更换流程 |
 | 09 | [Arduino 下位机（Mecanum 机器人）](docs/09-arduino-lower-mcu.md) | 硬件接线、串口指令、巡线、PS2 手柄、编译烧录、执行模型 |
-| 10 | [踩坑记录](docs/10-pitfalls.md) | 23 条已定位问题的现象 / 根因 / 修复（改代码前建议先扫一遍） |
+| 10 | [踩坑记录](docs/10-pitfalls.md) | 28 条已定位问题的现象 / 根因 / 修复（改代码前建议先扫一遍） |
 | 11 | [与上游合并提示](docs/11-upstream-merge.md) | 共享文件改动面、合并上游代码时的注意事项 |
+| 12 | [ESP-NOW 事件驱动设计思路](docs/ESP-NOW节点独立感知、主控统一调度、钉钉异步通知%20的设计思路.md) | 节点独立感知 / 主控统一调度 / 钉钉异步通知的方向性设计（含与当前实现的差异说明） |
 
 ### Arduino 侧文档（下位机 / ESP-NOW 节点）
 
 | 文档 | 内容 |
 |------|------|
 | [arduino/MecanumRobot/README.md](arduino/MecanumRobot/README.md) | 麦克纳姆轮下位机完整手册：依赖库、编译烧录、串口指令、巡线、PS2 手柄、网页按需诊断、排错 |
-| [arduino/EspNowNode/README.md](arduino/EspNowNode/README.md) | ESP-NOW 居家节点完整手册：节点逻辑、协议、能力表、节点 1~4 接线、编译烧录、串口日志、排错 |
+| [arduino/EspNowNode/README.md](arduino/EspNowNode/README.md) | ESP-NOW 居家节点完整手册：节点逻辑、协议、能力表、节点 1~4 接线（**含节点 4 模拟按钮 + 蜂鸣器**）、编译烧录、串口日志、排错 |
 | [arduino/MecanumRobot/wiring_esp32s3_uno.svg](arduino/MecanumRobot/wiring_esp32s3_uno.svg) | ESP32 ↔ Arduino UNO 完整接线图（电池 / 供电 / 分压电阻 / 信号） |
-| [arduino/EspNowNode/wiring-node1.svg](arduino/EspNowNode/wiring-node1.svg) · [node2](arduino/EspNowNode/wiring-node2.svg) · [node3](arduino/EspNowNode/wiring-node3.svg) · [node4](arduino/EspNowNode/wiring-node4.svg) | ESP-NOW 节点 1~4 接线图 |
+| [node1](arduino/EspNowNode/wiring-node1.png) · [node2](arduino/EspNowNode/wiring-node2.png) · [node3](arduino/EspNowNode/wiring-node3.png) · [node4](arduino/EspNowNode/wiring-node4.png)（PNG）<br>[node1](arduino/EspNowNode/wiring-node1.svg) · [node2](arduino/EspNowNode/wiring-node2.svg) · [node3](arduino/EspNowNode/wiring-node3.svg) · [node4](arduino/EspNowNode/wiring-node4.svg)（SVG） | ESP-NOW 节点 1~4 接线图（PNG 便于手机/微信查看，SVG 便于放大打印） |
 
 ## 开发底线（新增功能必须遵守）
 
@@ -79,4 +80,7 @@ esptool.exe --chip esp32s3 -p COM4 -b 460800 write-flash --flash-mode dio --flas
 | Arduino 上传失败 / AI 一直摇头 / web 遥控失效 | [10 踩坑记录](docs/10-pitfalls.md)、[arduino/MecanumRobot/README.md](arduino/MecanumRobot/README.md) |
 | ESP-NOW 节点接不上 / 不播报 | [06 网络状态与 ESP-NOW](docs/06-espnow-and-network.md)、[arduino/EspNowNode/README.md](arduino/EspNowNode/README.md) |
 | 告警页面读不到配置 / 开钉钉后聊天连不上、拍照上传超时 | [07 钉钉报警](docs/07-alarm-and-dingtalk.md)、[踩坑 24](docs/10-pitfalls.md) |
+| 一触发播报就 PANIC 重启（PSRAM 栈任务写 NVS） | [踩坑 26](docs/10-pitfalls.md) |
+| 节点天天「扫描中」、播报时有时无 | [踩坑 27](docs/10-pitfalls.md)、[06 ESP-NOW](docs/06-espnow-and-network.md) |
+| 没触发却一直播燃气泄漏 / 温湿度正常却报高温 | [踩坑 28](docs/10-pitfalls.md) |
 | 与官方上游代码合并 | [11 与上游合并提示](docs/11-upstream-merge.md) |
