@@ -9,14 +9,16 @@
                 "camera_vflip": false
             },
             "sdkconfig_append": [
-                "CONFIG_LCD_ST7789_240X240=y",
+                "CONFIG_LCD_ST7789_240X280=y",
                 "CONFIG_FATFS_API_ENCODING_UTF_8=y",
                 "CONFIG_LV_FONT_MONTSERRAT_48=y",
                 "CONFIG_HTTPD_WS_SUPPORT=y",
                 "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y",
                 "CONFIG_XIAOZHI_CAMERA_ALLOW_JPEG_INPUT=y",
                 "CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2920",
-                "CONFIG_LWIP_TCP_WND_DEFAULT=2920"
+                "CONFIG_LWIP_TCP_WND_DEFAULT=2920",
+                "CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8",
+                "CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=8"
             ]
         },
         {
@@ -26,7 +28,7 @@
                 "camera_vflip": false
             },
             "sdkconfig_append": [
-                "CONFIG_LCD_ST7789_240X240=y",
+                "CONFIG_LCD_ST7789_240X280=y",
                 "CONFIG_FATFS_API_ENCODING_UTF_8=y",
                 "CONFIG_XIAOZHI_AIROBOT_ENABLE_TF_CARD=n",
                 "CONFIG_LV_FONT_MONTSERRAT_48=y",
@@ -34,7 +36,9 @@
                 "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y",
                 "CONFIG_XIAOZHI_CAMERA_ALLOW_JPEG_INPUT=y",
                 "CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2920",
-                "CONFIG_LWIP_TCP_WND_DEFAULT=2920"
+                "CONFIG_LWIP_TCP_WND_DEFAULT=2920",
+                "CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8",
+                "CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=8"
             ]
         }
     ]

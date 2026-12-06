@@ -5,6 +5,7 @@
 #include <esp_http_client.h>
 #include <esp_netif.h>
 #include <esp_timer.h>
+#include <freertos/idf_additions.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,9 @@
 // 且日志会拖慢/打断控制指令。失败原因一律通过 ConfigJson() 的 last_error 回给网页。
 
 namespace {
+
+// 失败退避（毫秒）：钉钉是旁路，连续失败时不要反复新建 TLS 连接与主链路抢资源。
+constexpr int kFailBackoffMs = 5000;
 
 constexpr int64_t NowMs() {
     return esp_timer_get_time() / 1000;
@@ -105,12 +109,12 @@ DingTalkNotifier::~DingTalkNotifier() {
     if (task_ != nullptr) {
         vTaskDelay(pdMS_TO_TICKS(200));
         if (task_ != nullptr) {
-            vTaskDelete(task_);
+            vTaskDeleteWithCaps(task_);  // 与 xTaskCreateWithCaps 配对（释 PSRAM 栈）
             task_ = nullptr;
         }
     }
     if (queue_ != nullptr) {
-        vQueueDelete(queue_);
+        vQueueDeleteWithCaps(queue_);  // 与 xQueueCreateWithCaps 配对
         queue_ = nullptr;
     }
 }
@@ -120,7 +124,9 @@ bool DingTalkNotifier::Begin() {
         return true;
     }
     if (queue_ == nullptr) {
-        queue_ = xQueueCreate(kQueueDepth, sizeof(Pending));
+        // 队列放 PSRAM：本板内部 SRAM 只剩 20~25KB，旁路功能不得占用 1.1KB（AGENTS.md 底线）。
+        queue_ = xQueueCreateWithCaps(kQueueDepth, sizeof(Pending),
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     if (queue_ == nullptr) {
         return false;
@@ -145,8 +151,10 @@ bool DingTalkNotifier::EnsureTask() {
         return false;
     }
     // 栈 8192：esp_http_client 的 TLS 握手在本任务里跑，8192 是官方示例的推荐下限。
-    // TLS 的大头（mbedtls 会话结构）走 PSRAM：本板 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y。
-    if (xTaskCreate(&DingTalkNotifier::TaskEntry, "dingtalk", 8192, this, 3, &task_) != pdPASS) {
+    // 栈放 **PSRAM**（xTaskCreateWithCaps）：旁路功能绝不能吃内部 RAM（AGENTS.md 底线）；
+    // TLS 的大头（mbedtls 会话结构）也走 PSRAM：CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y。
+    if (xTaskCreateWithCaps(&DingTalkNotifier::TaskEntry, "dingtalk", 8192, this, 3, &task_,
+                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         task_ = nullptr;
         return false;
     }
@@ -155,7 +163,8 @@ bool DingTalkNotifier::EnsureTask() {
 
 void DingTalkNotifier::TaskEntry(void* arg) {
     static_cast<DingTalkNotifier*>(arg)->TaskLoop();
-    vTaskDelete(nullptr);
+    // 与 xTaskCreateWithCaps 配对：释放 PSRAM 栈
+    vTaskDeleteWithCaps(nullptr);
 }
 
 void DingTalkNotifier::TaskLoop() {
@@ -194,6 +203,11 @@ void DingTalkNotifier::TaskLoop() {
         bool ok = PostMarkdown(cfg.url, msg.title, msg.text, &error);
         MarkResult(ok, error);
         FlushSeenIfDirty();
+        // 失败退避：TLS 失败通常意味着网络/服务器不可达，立刻发下一条只会白占连接和内存。
+        // 钉钉是旁路，宁可晚发，也不与主链路争抢（AGENTS.md 底线）。
+        if (!ok) {
+            vTaskDelay(pdMS_TO_TICKS(kFailBackoffMs));
+        }
     }
     {
         // 退出前清掉句柄（在锁内）：EnsureTask 看到 nullptr 才会为下一条消息新建任务
@@ -389,6 +403,9 @@ bool DingTalkNotifier::PostMarkdown(const std::string& url, const std::string& t
         if (error) *error = "HTTP 客户端初始化失败";
         return false;
     }
+    // 钉钉自定义机器人强制要求 Content-Type: application/json；不设会返回
+    // 43004「无效的HTTP HEADER Content-Type」。注意不能带 charset，钉钉只认裸的 application/json。
+    esp_http_client_set_header(client, "Content-Type", "application/json");
 
     bool ok = false;
     const size_t body_len = strlen(body);

@@ -36,6 +36,12 @@
 | [arduino/MecanumRobot/wiring_esp32s3_uno.svg](arduino/MecanumRobot/wiring_esp32s3_uno.svg) | ESP32 ↔ Arduino UNO 完整接线图（电池 / 供电 / 分压电阻 / 信号） |
 | [arduino/EspNowNode/wiring-node1.svg](arduino/EspNowNode/wiring-node1.svg) · [node2](arduino/EspNowNode/wiring-node2.svg) · [node3](arduino/EspNowNode/wiring-node3.svg) · [node4](arduino/EspNowNode/wiring-node4.svg) | ESP-NOW 节点 1~4 接线图 |
 
+## 开发底线（新增功能必须遵守）
+
+- **不得额外占用内部 RAM**，不得让聊天/拍照上传/视频流/音频/Arduino 通信这些既有功能变慢。
+- 落地：任务栈放 PSRAM（`xTaskCreateWithCaps` / `esp_pthread` 栈 caps）；资源按需创建、空闲自毁；旁路功能（如钉钉推送）单并发 + 失败退避 + 主链路忙时只入队不发送。
+- 验收：改动前后对比 `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)`，并在提交说明里报差值。
+
 ## 快速开始
 
 ```bash
@@ -72,4 +78,5 @@ esptool.exe --chip esp32s3 -p COM4 -b 460800 write-flash --flash-mode dio --flas
 | TF 卡歌曲卡顿、唤醒失灵 | [04 TF 卡本地音乐](docs/04-tfcard-music.md) |
 | Arduino 上传失败 / AI 一直摇头 / web 遥控失效 | [10 踩坑记录](docs/10-pitfalls.md)、[arduino/MecanumRobot/README.md](arduino/MecanumRobot/README.md) |
 | ESP-NOW 节点接不上 / 不播报 | [06 网络状态与 ESP-NOW](docs/06-espnow-and-network.md)、[arduino/EspNowNode/README.md](arduino/EspNowNode/README.md) |
+| 告警页面读不到配置 / 开钉钉后聊天连不上、拍照上传超时 | [07 钉钉报警](docs/07-alarm-and-dingtalk.md)、[踩坑 24](docs/10-pitfalls.md) |
 | 与官方上游代码合并 | [11 与上游合并提示](docs/11-upstream-merge.md) |

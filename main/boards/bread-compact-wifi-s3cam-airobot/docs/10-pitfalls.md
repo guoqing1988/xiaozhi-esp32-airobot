@@ -699,3 +699,77 @@ cam_task 的 `cam_get_next_frame()` 找不到空闲缓冲 → 相机停摆 → �
 `Explain()` 的守卫必须在启动编码线程之前就装好、`Capture()` 先还再取且不再手写裸 `fb_return`、
 网页拍照必须在编码后归还、取帧超时只重试不退出）
 + `test_airobot_web_photo.py::test_reuses_captured_frame`（“不得自己取帧”的另一半：**拍完必须归还**）。
+
+### 24. 加了钉钉推送后：`/notify` 读不到配置、聊天连不上、拍照上传超时（2026-12 修复）
+
+**现象**
+
+- 网页「📢 告警推送」红字：`读不到配置（钉钉推送接口不可用，可能是设备内存不足）`；
+- 聊天偶尔一直「连接中」，最后连不上服务器；
+- AI 拍照上传失败：
+  ```
+  E (223055) HttpClient: Wait for HTTP headers receive timeout
+  E (223055) Esp32Camera: Failed to upload photo, status code: -1
+  E (238055) MCP: tools/call: Failed to upload photo
+  ```
+
+**根因**
+
+钉钉是"旁路"功能，但实现上占了**内部 RAM**：消息队列（1.1KB）用 `xQueueCreate`、发送任务栈（8KB）用 `xTaskCreate`，都落在内部 SRAM。本板空载内部 SRAM 只剩 20~25KB，被占后 TLS 握手（`esp_http_client` / WebSocket 建连都要内部 RAM）分配失败 →
+- 主链路（对话、拍照上传）建连/收响应失败，表现为"一直连接中"和 15s 超时；
+- 内存更紧时队列都建不起来 → `Begin()` 返回 false → `s_dingtalk_api` 未注册 → `/notify` 直接 500，页面就报"接口不可用"。
+
+**修复**
+
+- 队列与任务栈都移到 PSRAM：`xQueueCreateWithCaps(..., MALLOC_CAP_SPIRAM)` / `xTaskCreateWithCaps(..., MALLOC_CAP_SPIRAM)`，删除配对改用 `vQueueDeleteWithCaps` / `vTaskDeleteWithCaps`（配错会泄漏 PSRAM 栈）；
+- 发送失败后固定退避 5s，避免连续新开 TLS 连接与主链路抢 socket/内存。
+
+**教训**
+
+- 旁路功能的资源必须放 PSRAM（本板 `CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y`、PSRAM 8MB，内部 RAM 才是稀缺资源）；
+- 加功能前后对比 `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)`，差值写进提交说明（AGENTS.md 底线）；
+- `Wait for HTTP headers receive timeout` 说明**连接已建立**，不是"分配不到内存"的建连失败——两者要分开定位，别一看到超时就调 lwIP 参数。
+
+### 25. 内部 SRAM 只剩 6.5KB：视频流开不了、拍照上传超时、天气请求失败（2026-12 修复）
+
+**现象**（三项同时出现，且与"加新功能"时间上吻合）
+
+```
+E (37360) LocalVideo: httpd_start failed on port 81
+E (38970) httpd: httpd_server_init: error in listen (112)
+E (412030) HttpClient: Wait for HTTP headers receive timeout
+E (412030) Esp32Camera: Failed to upload photo, status code: -1
+E (396860) EspTcp: Failed to wait for receive task exit      ← 关旧连接卡了 10s
+I (396930) HttpClient: Established new connection ... cost=10070   ← 建连耗时 10s
+```
+
+同时 `get_weather` 也报"连不上"；聊天（MQTT/WebSocket 小包）却正常。
+
+**判断依据（关键）**：`SystemInfo: free sram: 6539 minimal sram: 299`
+——`free sram` 是 `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)`，**内部 RAM 只剩 6.5KB，历史最低 299 字节**。
+httpd 新建 4KB 栈任务 + 2 个 socket 必然失败；上传 11KB body 的发送缓冲也分配不出来，只能卡到超时。
+
+**根因**：`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`。
+这一项名字像"省内存"（lwIP 缓冲挪到 PSRAM），但 IDF 6 的 Kconfig 里
+`ESP_WIFI_DYNAMIC_TX_BUFFER` **依赖 `!(SPIRAM_TRY_ALLOCATE_WIFI_LWIP && ...)`** ——
+开了它就只能走**静态 TX 缓冲**，默认 `STATIC_TX_BUFFER_NUM=16` + `CACHE_TX_BUFFER_NUM=32`
+≈ **70KB 内部 RAM**（WiFi 缓冲必须能被 DMA 访问，不能放 PSRAM）。
+
+**修复**（`sdkconfig.defaults.esp32s3` + `config.json` 两处都写死）：
+
+```ini
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=8
+```
+
+实测 `free sram` 从 **6539 → 24667**（最低 9815），拍照上传、实时视频、天气请求全部恢复；
+上传耗时从"卡 10s + 超时"回到 `cost=60ms` + `{"success":true,...}`。
+
+**教训**
+
+- 看到 `error in listen (112)` 别信 112：112 是 `EHOSTDOWN`，lwIP 的 `listen` 根本不会返回它，
+  那是 **errno 残留值**（前一次调用留下的），真因要按"资源分配失败"查。
+- 定位顺序应该是：先看 `free sram`（内存），再看端口/连接数，最后才怀疑配置项。
+- 日志时间戳乱序（`httpd_start failed` 早于 `error in listen`）说明是多线程异步打印，别按顺序推理因果。
+- "内存优化"类选项要读 Kconfig 依赖链：`SPIRAM_TRY_ALLOCATE_WIFI_LWIP` 换走的是 lwIP 缓冲，
+  代价是 WiFi TX 静态化。功能少时看不出来，加了视频流/钉钉/相机后立刻爆。

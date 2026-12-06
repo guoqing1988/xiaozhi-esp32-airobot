@@ -15,8 +15,9 @@
 //     节点名 + 事件名拼好再入队，发送任务不碰业务语义。
 //   - Notify* 只做 xQueueSend(..., 0)，**绝不阻塞**主任务/音频任务；队列满即丢弃并计数。
 //   - 任务**按需创建**：平时不占栈；只有真的要发消息时才建发送任务，空闲 30 秒后自毁。
-//     原因是本板内部 SRAM 空载只剩 20~25KB（见 README 踩坑 16/18），一个 8KB 常驻栈
-//     占掉三分之一，不能为了偶尔一次的报警推送把它花掉。
+//   - 任务栈（8KB）与消息队列均分配在 **PSRAM**（xTaskCreateWithCaps / xQueueCreateWithCaps）：
+//     本板内部 SRAM 空载只剩 20~25KB，旁路功能不得占用内部 RAM（AGENTS.md 底线）。
+//   - 发送失败后固定退避（5s），避免连续 TLS 握手与主链路抢 socket/内存。
 //   - 失败不写 ESP_LOG（本板 UART0 与 Arduino 下位机共用，见 AGENTS.md），错误通过
 //     ConfigJson() 的 last_error 回给网页显示。
 //   - 配置与事件目录存 NVS（命名空间 dingtalk），断电重启保留。

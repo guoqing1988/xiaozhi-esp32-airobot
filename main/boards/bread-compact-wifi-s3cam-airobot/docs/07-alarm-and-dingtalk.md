@@ -99,12 +99,11 @@ markdown 消息，`title` 与 `text` 里都含关键词（钉钉安全设置要�
 ### 实现要点（改代码前先看）
 
 - 类 `DingTalkNotifier`（`dingtalk_notifier.h/.cc`）：NVS 命名空间 `dingtalk`（`url`/`kw`/`en`/`gap`/`alarm`/`ev`/`seen`）；**队列常驻（3 深，约 1.1KB）+ 发送任务按需创建**（首次真要发消息时才建 8192 栈任务，空闲 30 秒自毁）；`NotifyEvent`/`NotifyAlarm` **只入队**，绝不阻塞主任务/音频任务（队列满直接丢弃）。
-- **内存账单（重要）**：本板内部 SRAM 空载只剩 20~25KB（踩坑 16/18），所以：
-  - 常驻只多约 **1.1KB**（消息队列），不开钉钉提醒时连任务都不建；
-  - 真正推送时才临时占 **8KB 栈**（TLS 握手），发完 30 秒自动释放；
-  - TLS 会话结构走 **PSRAM**（本板 `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` 已开），不抢内部 SRAM；
-  - HTTP 收发缓冲各 512B（响应只有几十字节）；httpd 任务栈保持原样 8192（未加大）。
-  - 如果内存实在紧：把节流调大、只勾 `smoke` 这类真报警，别勾 `motion`。
+- **内存账单（重要）**：本板内部 SRAM 空载只剩 20~25KB，所以这块按“旁路”设计（AGENTS.md 底线）：
+  - 消息队列（3 深，1.1KB）与发送任务栈（8192）**都在 PSRAM**（`xQueueCreateWithCaps` / `xTaskCreateWithCaps`），内部 RAM 占用 ≈ 0；
+  - 任务按需创建、空闲 30 秒自毁；发送失败**固定退避 5s**，避免连续新开 TLS 连接与主链路抢 socket/内存；
+  - TLS 会话结构走 **PSRAM**（`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y`）；HTTP 收发缓冲各 512B；httpd 任务栈保持原样 8192。
+  - 早期版本把队列/栈放在内部 RAM，曾导致 `/notify` 读不到配置、聊天连不上、拍照上传超时（详见 [踩坑 24](10-pitfalls.md)）。
 - `main/CMakeLists.txt` 的 `PRIV_REQUIRES` 增加了 `esp_http_client`；HTTPS 用证书 bundle 校验（`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE` 默认开启）。
 - `/notify` REST（GET 读配置 / POST `save`·`test`）在 `http_upload_server.cc`；「发送测试消息」是**同步**调用（TLS 握手 1~2 秒，在 httpd 任务里跑，栈 8192 够）。
 - 失败**不写 ESP_LOG**（本板 UART0 与下位机共用），错误经 `/notify` 的 `last_error` 回给页面。

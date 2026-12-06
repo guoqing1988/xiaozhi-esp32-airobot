@@ -535,7 +535,9 @@
       font-size: 13px;
       color: #6b7280;
       width: 42px;
-      flex-shrink: 0
+      flex: 0 0 auto;
+      /* 不换行：窄屏下 label 被压成 1 个字宽会变成竖排（告警推送页踩过） */
+      white-space: nowrap
     }
 
     .frow>select,

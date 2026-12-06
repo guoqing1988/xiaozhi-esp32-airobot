@@ -24,6 +24,7 @@ Read the closest existing implementation before adding a new one. Prefer the nar
 
 ## Required Rules
 
+- **Side-features must never degrade baseline: adding a feature may not cost extra internal RAM or slow existing functions (chat, camera capture/upload, video stream, audio, Arduino link). This is a hard line.** Concretely: task stacks go to PSRAM (`xTaskCreateWithCaps` / `esp_pthread` stack caps), resources are created on demand and self-destruct when idle, network requests from side features are single-flight with backoff and yield while a primary link is busy, and always compare `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)` before/after the change and report the delta.
 - Preserve unrelated worktree changes and keep patches focused.
 - A build must export exactly one board factory through `DECLARE_BOARD(...)`.
 - Never alter an existing board's pins to support different hardware. Add a uniquely named board or release variant; board identity affects OTA compatibility.
