@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 780" width="1100" height="780"
+     font-family="Microsoft YaHei, PingFang SC, Hiragino Sans GB, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5f6368"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1100" height="780" fill="#ffffff"/>
+
+  <text x="550" y="42" text-anchor="middle" font-size="24" font-weight="bold" fill="#202124">
+    GPIO0 下载模式按键 + ESP32-S3 ↔ Arduino UNO 串口接线
+  </text>
+  <text x="550" y="70" text-anchor="middle" font-size="14" fill="#5f6368">
+    UART 交叉接线：TX→RX、RX→TX；UNO 是 5V 逻辑，回传方向必须分压
+  </text>
+
+  <!-- ===== ESP32-S3 ===== -->
+  <rect x="80" y="140" width="300" height="400" rx="12" fill="#e8f0fe" stroke="#1a73e8" stroke-width="2"/>
+  <text x="230" y="175" text-anchor="middle" font-size="19" font-weight="bold" fill="#1a73e8">ESP32-S3</text>
+  <text x="230" y="196" text-anchor="middle" font-size="12" fill="#5f6368">（小智主控 / 3.3V 逻辑）</text>
+
+  <text x="362" y="205" text-anchor="end" font-size="15" fill="#202124">3.3V</text>
+  <text x="362" y="305" text-anchor="end" font-size="15" font-weight="bold" fill="#7b1fa2">GPIO0</text>
+  <text x="362" y="395" text-anchor="end" font-size="15" fill="#202124">GPIO43 (TX)</text>
+  <text x="362" y="465" text-anchor="end" font-size="15" fill="#202124">GPIO44 (RX)</text>
+  <text x="362" y="525" text-anchor="end" font-size="15" fill="#202124">GND</text>
+
+  <circle cx="380" cy="200" r="4" fill="#1a73e8"/>
+  <circle cx="380" cy="300" r="4" fill="#7b1fa2"/>
+  <circle cx="380" cy="390" r="4" fill="#1a73e8"/>
+  <circle cx="380" cy="460" r="4" fill="#1a73e8"/>
+  <circle cx="380" cy="520" r="4" fill="#202124"/>
+
+  <!-- ===== UNO ===== -->
+  <rect x="760" y="140" width="280" height="400" rx="12" fill="#e6f4ea" stroke="#188038" stroke-width="2"/>
+  <text x="900" y="175" text-anchor="middle" font-size="19" font-weight="bold" fill="#188038">Arduino UNO</text>
+  <text x="900" y="196" text-anchor="middle" font-size="12" fill="#5f6368">（下位机 / 5V 逻辑）</text>
+
+  <text x="778" y="395" font-size="15" fill="#202124">D0 (RX)</text>
+  <text x="778" y="465" font-size="15" fill="#202124">D1 (TX)</text>
+  <text x="778" y="525" font-size="15" fill="#202124">GND</text>
+
+  <circle cx="760" cy="390" r="4" fill="#188038"/>
+  <circle cx="760" cy="460" r="4" fill="#188038"/>
+  <circle cx="760" cy="520" r="4" fill="#202124"/>
+
+  <!-- ===== ① GPIO0 + 轻触开关（直连 GND，靠芯片内部 45kΩ 上拉） ===== -->
+  <g stroke="#7b1fa2" stroke-width="2.5" fill="none">
+    <path d="M380,300 L640,300"/>
+  </g>
+  <text x="500" y="288" text-anchor="middle" font-size="12" fill="#5f6368">无需电阻，直连 GND</text>
+  <text x="400" y="196" font-size="11" fill="#9aa3b2">（本键不用）</text>
+
+  <!-- 轻触开关（常开）：GPIO0 ─ 开关 ─ GND -->
+  <g stroke="#7b1fa2" stroke-width="2.5" fill="none">
+    <path d="M640,300 L640,330"/>
+    <path d="M642,374 L658,332"/>
+    <path d="M640,376 L640,600"/>
+  </g>
+  <circle cx="640" cy="330" r="5" fill="#fff" stroke="#7b1fa2" stroke-width="2.5"/>
+  <circle cx="640" cy="376" r="5" fill="#fff" stroke="#7b1fa2" stroke-width="2.5"/>
+  <!-- 跨线断口：紫线从 TX/RX 信号线后方穿过（后画的绿/红线盖住白块，视觉上紫线断开） -->
+  <rect x="633" y="382" width="14" height="16" fill="#fff"/>
+  <rect x="633" y="452" width="14" height="16" fill="#fff"/>
+  <text x="672" y="330" font-size="15" font-weight="bold" fill="#7b1fa2">轻触开关</text>
+  <text x="668" y="350" font-size="12" fill="#5f6368">按住再上电 → 下载模式</text>
+  <text x="668" y="368" font-size="12" fill="#5f6368">日常运行不要按</text>
+
+  <!-- ===== ② TX 直连 ===== -->
+  <path d="M380,390 L760,390" stroke="#188038" stroke-width="2.5" fill="none"/>
+  <text x="570" y="380" text-anchor="middle" font-size="14" font-weight="bold" fill="#188038">直连，不需要电阻</text>
+  <text x="570" y="410" text-anchor="middle" font-size="12" fill="#5f6368">3.3V 高电平可被 UNO 识别（门限≈3.0V）</text>
+
+  <!-- ===== ③ RX 分压 ===== -->
+  <g stroke="#d93025" stroke-width="2.5" fill="none">
+    <path d="M760,460 L700,460"/>
+    <path d="M650,460 L380,460"/>
+    <path d="M560,460 L560,486"/>
+    <path d="M560,526 L560,532"/>
+    <path d="M560,572 L560,600"/>
+  </g>
+  <rect x="650" y="448" width="50" height="24" rx="3" fill="#fff3e0" stroke="#e8710a" stroke-width="2"/>
+  <rect x="548" y="486" width="24" height="40" rx="3" fill="#fff3e0" stroke="#e8710a" stroke-width="2"/>
+  <rect x="548" y="532" width="24" height="40" rx="3" fill="#fff3e0" stroke="#e8710a" stroke-width="2"/>
+  <circle cx="560" cy="460" r="4" fill="#d93025"/>
+  <text x="676" y="442" font-size="15" font-weight="bold" fill="#e8710a">10kΩ</text>
+  <text x="580" y="504" font-size="13" font-weight="bold" fill="#e8710a">10kΩ</text>
+  <text x="580" y="552" font-size="13" font-weight="bold" fill="#e8710a">10kΩ</text>
+  <text x="580" y="524" font-size="11" fill="#5f6368">串联=20kΩ</text>
+  <text x="546" y="450" text-anchor="end" font-size="13" font-weight="bold" fill="#d93025">≈3.3V</text>
+  <text x="470" y="486" text-anchor="middle" font-size="13" font-weight="bold" fill="#d93025">分压后送 GPIO44</text>
+  <text x="392" y="508" font-size="12" fill="#5f6368">上臂 10kΩ（靠 UNO TX）</text>
+  <text x="392" y="526" font-size="12" fill="#5f6368">下臂 2×10kΩ 串联（接 GND）</text>
+
+  <!-- ===== ④ GND 共地 ===== -->
+  <path d="M380,520 L380,600 L760,600 L760,520" stroke="#202124" stroke-width="2.5" fill="none"/>
+  <text x="570" y="624" text-anchor="middle" font-size="13" font-weight="bold" fill="#202124">两端必须共地（GND–GND）</text>
+
+  <!-- ===== 说明 ===== -->
+  <rect x="60" y="640" width="1000" height="118" rx="10" fill="#f8f9fa" stroke="#dadce0" stroke-width="1.5"/>
+  <text x="80" y="668" font-size="14" fill="#202124">
+    ① GPIO0 是启动模式选择脚（strapping）：靠芯片内部 45kΩ 上拉，开关一端接 GPIO0、另一端直接接 GND 即可，无需外部电阻。
+  </text>
+  <text x="80" y="694" font-size="14" fill="#202124">
+    ② ESP32 GPIO43(TX) → UNO D0(RX)：直连。③ UNO D1(TX, 5V) → ESP32 GPIO44(RX)：上臂 10kΩ + 下臂 2×10kΩ 串联。
+  </text>
+  <text x="80" y="720" font-size="14" fill="#d93025">
+    ④ 5V×20k/(10k+20k)=3.33V；两个 10kΩ 并联/串联在信号线上不起分压作用（输入高阻，无电流），下臂必须接 GND。
+  </text>
+  <text x="80" y="744" font-size="13" fill="#5f6368">
+    可选：杜邦线很长/接触差致上电误进下载模式时，再补 10kΩ 上拉到 3.3V；不要用 5V 上拉 GPIO0。
+  </text>
+</svg>

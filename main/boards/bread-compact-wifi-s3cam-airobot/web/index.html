@@ -2287,7 +2287,11 @@
     const ANNOUNCE_SLOTS = [
       { name: 'motion', desc: '有人靠近、自动开灯时' },
       { name: 'hot', desc: '温度超过阈值时' },
-      { name: 'beam', desc: '红外避障检测到障碍时' }
+      { name: 'beam', desc: '红外避障检测到障碍时' },
+      // 节点 4（厨房）安全事件：smoke/flame 属 P0，会抢占当前播报；
+      // 这两个文件缺失时也不会静默（退内置提示音），但专属语音更清楚。
+      { name: 'smoke', desc: '烟雾/可燃气超标（P0 抢占播报）' },
+      { name: 'flame', desc: '检测到明火（P0 抢占播报）' }
     ];
     let announceFiles = null;   // null = 接口不可用；[] = 目录为空
     function loadAnnounces() {
@@ -2380,6 +2384,7 @@
     // 事件名→中文 与固件里的映射表保持一致；未收录的事件名原样显示（数据驱动，新事件也能看懂）
     const DT_EVENT_LABELS = {
       smoke: '疑似燃气泄漏', gas: '疑似燃气泄漏', fire: '检测到明火',
+      flame: '检测到明火',
       motion: '检测到有人活动', hot: '温度过高', beam: '检测到障碍物',
       door: '门被打开', water: '检测到漏水'
     };

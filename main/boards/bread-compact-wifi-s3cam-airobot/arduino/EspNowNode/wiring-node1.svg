@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 节点 1「客厅灯」接线图：ESP32-S3 + RGB 模块（4 线共阳）+ HC-SR04（宽电压 3.3–5V，3.3V 供电）
      与 EspNowNode.ino（NODE_ID=1）的引脚定义一一对应。
-     超声波用 3.3V 供电 → ECHO 输出也是 ~3.3V，可直连 GPIO15，无需分压。
+     超声波用 3.3V 供电 → ECHO 输出也是 ~3.3V，可直连 GPIO38，无需分压。
      （若改用 5V 供电：ECHO 必须先分压，见下方图注②）
      RGB 是 4 线共阳模块：+（公共阳极）/ R / G / B，没有独立 GND 脚。
      画法：线与线交叉处用白底"跳线"断开，表示不相连；模块引脚物理排列以实物丝印为准。 -->
@@ -14,7 +14,7 @@
   <!-- ============ 连线：每条线先画白色粗底再画彩线，
        后画的线会在交叉处形成"跳线"缺口（表示不相连） ============ -->
 
-  <!-- 信号线（蓝）：GPIO4/5/6 -> R/G/B，GPIO7 -> TRIG，GPIO15 -> ECHO -->
+  <!-- 信号线（蓝）：GPIO42/5/6 -> R/G/B，GPIO39 -> TRIG，GPIO38 -> ECHO -->
   <g fill="none">
     <path d="M250 270 H620" stroke="#ffffff" stroke-width="8"/>
     <path d="M250 270 H620" stroke="#2563eb" stroke-width="3"/>
@@ -47,6 +47,7 @@
   <rect x="40" y="90" width="210" height="510" rx="12" fill="#f3f4f6" stroke="#374151" stroke-width="2"/>
   <text x="145" y="122" text-anchor="middle" font-size="17" font-weight="bold" fill="#111827">ESP32-S3</text>
   <text x="145" y="146" text-anchor="middle" font-size="12" fill="#6b7280">（USB 5V 供电）</text>
+  <text x="145" y="164" text-anchor="middle" font-size="10.5" fill="#9aa3b2">信号脚均在右排 J3</text>
 
   <!-- RGB 模块 -->
   <rect x="620" y="90" width="340" height="300" rx="12" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
@@ -57,17 +58,17 @@
   <!-- 超声波模块 -->
   <rect x="620" y="430" width="340" height="230" rx="12" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
   <text x="790" y="458" text-anchor="middle" font-size="17" font-weight="bold" fill="#1e3a8a">HC-SR04（宽电压 3.3–5V）</text>
-  <text x="790" y="646" text-anchor="middle" font-size="12" fill="#1e40af">本图用 3.3V 供电 → ECHO ≈ 3.3V，可直连 GPIO15</text>
+  <text x="790" y="646" text-anchor="middle" font-size="12" fill="#1e40af">本图用 3.3V 供电 → ECHO ≈ 3.3V，可直连 GPIO38</text>
 
   <!-- ============ 引脚名 + 连接点 ============ -->
   <g font-size="14" fill="#111827">
     <text x="232" y="175" text-anchor="end">3V3</text>
     <text x="232" y="210" text-anchor="end">GND</text>
-    <text x="232" y="275" text-anchor="end">GPIO4</text>
-    <text x="232" y="310" text-anchor="end">GPIO5</text>
-    <text x="232" y="345" text-anchor="end">GPIO6</text>
-    <text x="232" y="530" text-anchor="end">GPIO7</text>
-    <text x="232" y="565" text-anchor="end">GPIO15</text>
+    <text x="232" y="275" text-anchor="end">GPIO42</text>
+    <text x="232" y="310" text-anchor="end">GPIO41</text>
+    <text x="232" y="345" text-anchor="end">GPIO40</text>
+    <text x="232" y="530" text-anchor="end">GPIO39</text>
+    <text x="232" y="565" text-anchor="end">GPIO38</text>
   </g>
   <g font-size="14" fill="#111827">
     <text x="640" y="175">+（公共阳极）</text>
@@ -113,8 +114,8 @@
     <text x="390" y="705">信号线（GPIO → 模块）</text>
   </g>
   <g font-size="13" fill="#374151">
-    <text x="40" y="738">① 超声波用 3.3V 供电：VCC 接 3V3，ECHO 直连 GPIO15（宽电压模块 3.3V 供电时 ECHO 输出 ≈ 3.3V，无需分压）</text>
-    <text x="40" y="760">② 若改用 5V 供电（或模块是 5V-only 版）：ECHO 必须先串 1kΩ 并对地接 2kΩ 分压到 ~3.3V 再接 GPIO15，否则 5V 会损伤芯片</text>
+    <text x="40" y="738">① 超声波用 3.3V 供电：VCC 接 3V3，ECHO 直连 GPIO38（宽电压模块 3.3V 供电时 ECHO 输出 ≈ 3.3V，无需分压）</text>
+    <text x="40" y="760">② 若改用 5V 供电（或模块是 5V-only 版）：ECHO 必须先串 1kΩ 并对地接 2kΩ 分压到 ~3.3V 再接 GPIO38，否则 5V 会损伤芯片</text>
     <text x="40" y="782">③ TRIG 用 3.3V 多数模块能触发；若串口一直报 no echo (timeout)，先查接线，再考虑给 TRIG 加电平转换</text>
     <text x="40" y="804">④ RGB 为 4 线共阳（+ / R / G / B）：+ 接 3V3；共阴模块公共端改接 GND 并把 RGB_COMMON_ANODE 改成 0。引脚排列以丝印为准，线交叉处不连接</text>
   </g>

@@ -945,7 +945,13 @@ class TestSourceContracts(unittest.TestCase):
         主控不进状态缓存、不回调业务（否则 AI 会看到 hb=1、日志每 5 秒被刷一行）。
         """
         self.assertRegex(self.ino, r"#define HOP_INTERVAL_MS\s+500")
-        self.assertRegex(self.ino, r"#define LOST_TIMEOUT_MS\s+5000")
+        # 失联阈值只做兜底：信道由主控 beacon 广播、节点跟随，稳态不再主动跳信道，
+        # 所以这个值必须远大于 beacon 抖动（十几秒），否则会频繁误判断线。
+        m = re.search(r"#define LOST_TIMEOUT_MS\s+(\d+)", self.ino)
+        self.assertIsNotNone(m, "必须有 LOST_TIMEOUT_MS 兜底阈值")
+        self.assertGreaterEqual(int(m.group(1)), 30000,
+                                "LOST_TIMEOUT_MS 必须足够大（≥30 秒），否则省电抖动会导致误判跳信道")
+        self.assertIn("esp_wifi_set_channel", self.ino, "节点必须能跟随主控广播的信道")
         self.assertRegex(self.ino, r"#define HB_PERIOD_MS\s+5000")
         self.assertIn("hbTick", self.ino)
         self.assertIn('queueEvt("hb"', self.ino)
@@ -976,7 +982,7 @@ class TestSourceContracts(unittest.TestCase):
         现象就是“从来没播报过、也没有任何日志”。
         """
         board = read(BOARD_CC)
-        start = board.index("void Announce(int node_id, const char* name)")
+        start = board.index("bool Announce(int node_id, const char* name)")
         body = board[start:board.index("void OnHomeEvent(", start)]
         self.assertIn("GetMusicPlayer()", body)
         self.assertNotIn("!music_player_", body)
@@ -1027,8 +1033,8 @@ class TestSourceContracts(unittest.TestCase):
 
     def test_announce_only_when_idle(self):
         """播报不得打断对话：必须判 Idle。"""
-        idx = self.board.find("void Announce(")
-        self.assertGreater(idx, -1, "板级必须有 Announce()")
+        idx = self.board.find("bool Announce(")
+        self.assertGreater(idx, -1, "板级必须有 bool Announce()（返回是否真的播起来）")
         body = self.board[idx:idx + 900]
         self.assertIn("kDeviceStateIdle", body)
 
@@ -1204,8 +1210,9 @@ class TestSourceContracts(unittest.TestCase):
           玄关节点的 DHT11/激光脚一并配成 LEDC 输出。
         """
         self.assertIn("#if NODE_ID == 3", self.ino)
-        self.assertRegex(self.ino, r"#define PIN_DHT\s+16")
-        self.assertRegex(self.ino, r"#define PIN_LASER\s+17")
+        # 引脚全部改到开发板右排后：节点 3 的 DHT11=GPIO47、红外避障=GPIO21
+        self.assertRegex(self.ino, r"#define PIN_DHT\s+47")
+        self.assertRegex(self.ino, r"#define PIN_LASER\s+21")
         self.assertGreaterEqual(MAX_CAPS, 4, "我的家 4 个能力，主控 kMaxCaps 必须 ≥4")
         for need in ('"客厅灯"', '"玄关感应"', '"我的家"'):
             self.assertIn(need, self.ino, "缺少节点名 %s" % need)

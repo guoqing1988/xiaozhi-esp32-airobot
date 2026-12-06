@@ -441,10 +441,16 @@ void LocalMusicPlayer::PlayTask() {
     announce_mode_ = false;
     playing_ = false;
     // 自然播完(非外部停止)且状态仍是我们钉住的 Speaking -> 回到待命；
-    // 外部停止(MCP stop/唤醒/按钮)时状态由对话/唤醒流程接管，不干预
-    if (!stop_requested_.load() &&
-        Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking) {
-        Application::GetInstance().SetDeviceState(kDeviceStateIdle);
+    // 外部停止(MCP stop/唤醒/按钮)时状态由对话/唤醒流程接管，不干预。
+    // ⚠️ 同样必须回主任务执行：这里是 music_play 线程，直接 SetDeviceState
+    // 会与主任务的对话状态机竞争 → PANIC（现象：提示音刚播完就重启）。
+    if (!stop_requested_.load()) {
+        Application::GetInstance().Schedule([]() {
+            auto& app = Application::GetInstance();
+            if (app.GetDeviceState() == kDeviceStateSpeaking) {
+                app.SetDeviceState(kDeviceStateIdle);
+            }
+        });
     }
 }
 
@@ -530,8 +536,17 @@ void LocalMusicPlayer::PlayOneSong(const std::string& path) {
         // 服务器 tts:stop 会把状态切回 Listening，这里每帧钉回 Speaking。
         // 但状态已到 Idle(会话结束/goodbye)时不再钉回, 避免状态卡在说话中;
         // 此时歌曲继续播, 状态保持待命, 播完由 PlayTask 末尾逻辑处理。
+        // ⚠️ 本函数跑在 music_play 线程，**不能直接改状态机**（AGENTS.md：
+        // 必须经 Application::Schedule() 回主任务）。以前直接调 SetDeviceState，
+        // 在“短提示音（announce）”上会稳定触发 PANIC（播到一半/刚播完就重启）。
         if (state != kDeviceStateSpeaking && state != kDeviceStateIdle) {
-            Application::GetInstance().SetDeviceState(kDeviceStateSpeaking);
+            Application::GetInstance().Schedule([]() {
+                auto& app = Application::GetInstance();
+                auto s = app.GetDeviceState();
+                if (s != kDeviceStateSpeaking && s != kDeviceStateIdle) {
+                    app.SetDeviceState(kDeviceStateSpeaking);
+                }
+            });
         }
 
         uint8_t in[4096];

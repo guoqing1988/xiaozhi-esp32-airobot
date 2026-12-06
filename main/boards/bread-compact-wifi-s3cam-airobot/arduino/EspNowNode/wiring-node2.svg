@@ -11,7 +11,7 @@
   <!-- ============ 连线：每条线先画白色粗底再画彩线，
        后画的线会在交叉处形成"跳线"缺口（表示不相连） ============ -->
 
-  <!-- 信号线（蓝）：GPIO4 -> DHT11 DATA，GPIO5 -> 红外避障 OUT -->
+  <!-- 信号线（蓝）：GPIO42 -> DHT11 DATA，GPIO41 -> 红外避障 OUT -->
   <g fill="none">
     <path d="M250 290 H620" stroke="#ffffff" stroke-width="8"/>
     <path d="M250 290 H620" stroke="#2563eb" stroke-width="3"/>
@@ -40,6 +40,7 @@
   <rect x="40" y="90" width="210" height="480" rx="12" fill="#f3f4f6" stroke="#374151" stroke-width="2"/>
   <text x="145" y="122" text-anchor="middle" font-size="17" font-weight="bold" fill="#111827">ESP32-S3</text>
   <text x="145" y="146" text-anchor="middle" font-size="12" fill="#6b7280">（USB 5V 供电）</text>
+  <text x="145" y="164" text-anchor="middle" font-size="10.5" fill="#9aa3b2">信号脚均在右排 J3</text>
 
   <!-- DHT11 -->
   <rect x="620" y="90" width="340" height="260" rx="12" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
@@ -56,8 +57,8 @@
   <g font-size="14" fill="#111827">
     <text x="232" y="175" text-anchor="end">3V3</text>
     <text x="232" y="210" text-anchor="end">GND</text>
-    <text x="232" y="295" text-anchor="end">GPIO4</text>
-    <text x="232" y="525" text-anchor="end">GPIO5</text>
+    <text x="232" y="295" text-anchor="end">GPIO42</text>
+    <text x="232" y="525" text-anchor="end">GPIO41</text>
   </g>
   <g font-size="14" fill="#111827">
     <text x="640" y="175">VCC（+）</text>
@@ -97,8 +98,8 @@
     <text x="390" y="637">信号线（GPIO → 模块）</text>
   </g>
   <g font-size="13" fill="#374151">
-    <text x="40" y="670">① DHT11 用 3 线模块（+ / out / -）：VCC→3V3，DATA→GPIO4，GND→GND；模块自带上拉，DHT11 本身 ≤1Hz</text>
-    <text x="40" y="692">② 红外避障模块 OUT→GPIO5（低电平=检测到障碍，反射式 2~30cm，超 30cm/黑色物体测不到）；极性反了就改 OBSTACLE_ACTIVE_LOW</text>
-    <text x="40" y="714">③ 本节点不接 RGB 灯（GPIO6 悬空）；烧录前必须把固件顶部 NODE_ID 改成 2；模块引脚排列以丝印为准</text>
+    <text x="40" y="670">① DHT11 用 3 线模块（+ / out / -）：VCC→3V3，DATA→GPIO42，GND→GND；模块自带上拉，DHT11 本身 ≤1Hz</text>
+    <text x="40" y="692">② 红外避障模块 OUT→GPIO41（低电平=检测到障碍，反射式 2~30cm，超 30cm/黑色物体测不到）；极性反了就改 OBSTACLE_ACTIVE_LOW</text>
+    <text x="40" y="714">③ 本节点不接 RGB 灯（GPIO40 悬空）；烧录前必须把固件顶部 NODE_ID 改成 2；模块引脚排列以丝印为准</text>
   </g>
 </svg>

@@ -13,6 +13,8 @@
 #include <string>
 #include <time.h>
 
+#include "application.h"
+
 #include "settings.h"
 
 // 本文件刻意不使用 ESP_LOG：本板 UART0 与 Arduino 下位机共用（见 AGENTS.md），
@@ -93,7 +95,8 @@ struct EventLabelEntry {
 };
 const EventLabelEntry kEventLabels[] = {
     {"smoke", "疑似燃气泄漏"}, {"gas", "疑似燃气泄漏"}, {"fire", "检测到明火"},
-    {"motion", "检测到有人活动"}, {"hot", "温度过高"},   {"beam", "检测到障碍物"},
+    {"flame", "检测到明火"},
+    {"motion", "检测到有门口人活动"}, {"hot", "温度过高"},   {"beam", "检测到有门口人活动"},
     {"door", "门被打开"},        {"water", "检测到漏水"},
 };
 
@@ -760,6 +763,14 @@ void DingTalkNotifier::FlushSeenIfDirty() {
             }
         }
     }
-    Settings settings("dingtalk", true);
-    settings.SetString("seen", csv);
+    // ⚠️ 本任务（dingtalk_task）的栈分配在 PSRAM（为了不占内部 RAM）。
+    // NVS 写会关闭 flash cache，此时 PSRAM 不可访问，直接写会死在
+    // assert(esp_task_stack_is_sane_cache_disabled())（现象：一推送就 PANIC，
+    // 因为播报/报警同时会触发钉钉推送）。
+    // 所以必须把落盘投递到主任务（内部 RAM 栈）执行。
+    std::string snapshot(csv);
+    Application::GetInstance().Schedule([snapshot]() {
+        Settings settings("dingtalk", true);
+        settings.SetString("seen", snapshot);
+    });
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 节点 3「我的家」接线图：ESP32-S3 + RGB(4线共阳) + HC-SR04(宽电压 3.3V 供电) + DHT11 + 红外避障
      与 EspNowNode.ino（NODE_ID=3）的引脚定义一一对应。
-     一台板接全部四个传感器；DHT11/红外避障因 GPIO4/5 已被 RGB 占用而改用 GPIO16/17。
+     一台板接全部四个传感器；DHT11/红外避障因 GPIO42/5 已被 RGB 占用而改用 GPIO47/17。
      画法：线与线交叉处用白底"跳线"断开，表示不相连；模块引脚物理排列以实物丝印为准。 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 930" width="1120" height="930"
      font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',Arial,sans-serif">
@@ -56,6 +56,7 @@
   <rect x="40" y="90" width="210" height="655" rx="12" fill="#f3f4f6" stroke="#374151" stroke-width="2"/>
   <text x="145" y="122" text-anchor="middle" font-size="17" font-weight="bold" fill="#111827">ESP32-S3</text>
   <text x="145" y="146" text-anchor="middle" font-size="12" fill="#6b7280">（USB 5V 供电）</text>
+  <text x="145" y="164" text-anchor="middle" font-size="10.5" fill="#9aa3b2">信号脚均在右排 J3</text>
 
   <!-- RGB -->
   <rect x="700" y="90" width="340" height="200" rx="12" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
@@ -67,31 +68,31 @@
   <rect x="700" y="305" width="340" height="160" rx="12" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
   <text x="870" y="328" text-anchor="middle" font-size="16" font-weight="bold" fill="#1e3a8a">HC-SR04（宽电压 3.3–5V）</text>
   <text x="1030" y="352" text-anchor="end" font-size="12" fill="#1e40af">3.3V 供电 → ECHO ≈ 3.3V</text>
-  <text x="870" y="457" text-anchor="middle" font-size="12" fill="#1e40af">ECHO 直连 GPIO15，无需分压</text>
+  <text x="870" y="457" text-anchor="middle" font-size="12" fill="#1e40af">ECHO 直连 GPIO38，无需分压</text>
 
   <!-- DHT11 -->
   <rect x="700" y="480" width="340" height="120" rx="12" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
   <text x="870" y="502" text-anchor="middle" font-size="16" font-weight="bold" fill="#14532d">DHT11（3 线，自带上拉）</text>
-  <text x="1030" y="526" text-anchor="end" font-size="12" fill="#166534">DATA → GPIO16</text>
-  <text x="870" y="594" text-anchor="middle" font-size="12" fill="#166534">GPIO4 已被 RGB 的 R 占用，故换脚</text>
+  <text x="1030" y="526" text-anchor="end" font-size="12" fill="#166534">DATA → GPIO47</text>
+  <text x="870" y="594" text-anchor="middle" font-size="12" fill="#166534">GPIO42 已被 RGB 的 R 占用，故换脚</text>
 
   <!-- 红外避障模块 -->
   <rect x="700" y="615" width="340" height="120" rx="12" fill="#fee2e2" stroke="#b91c1c" stroke-width="2"/>
   <text x="870" y="637" text-anchor="middle" font-size="16" font-weight="bold" fill="#7f1d1d">红外避障模块（OUT 数字输出）</text>
-  <text x="1030" y="661" text-anchor="end" font-size="12" fill="#991b1b">OUT → GPIO17（低电平 = 检测障碍）</text>
-  <text x="870" y="729" text-anchor="middle" font-size="12" fill="#991b1b">GPIO5 已被 RGB 的 G 占用，故换脚</text>
+  <text x="1030" y="661" text-anchor="end" font-size="12" fill="#991b1b">OUT → GPIO21（低电平 = 检测障碍）</text>
+  <text x="870" y="729" text-anchor="middle" font-size="12" fill="#991b1b">GPIO41 已被 RGB 的 G 占用，故换脚</text>
 
   <!-- ============ 引脚名 + 连接点 ============ -->
   <g font-size="14" fill="#111827">
     <text x="232" y="145" text-anchor="end">3V3</text>
     <text x="232" y="180" text-anchor="end">GND</text>
-    <text x="232" y="205" text-anchor="end">GPIO4</text>
-    <text x="232" y="230" text-anchor="end">GPIO5</text>
-    <text x="232" y="255" text-anchor="end">GPIO6</text>
-    <text x="232" y="395" text-anchor="end">GPIO7</text>
-    <text x="232" y="420" text-anchor="end">GPIO15</text>
-    <text x="232" y="565" text-anchor="end">GPIO16</text>
-    <text x="232" y="700" text-anchor="end">GPIO17</text>
+    <text x="232" y="205" text-anchor="end">GPIO42</text>
+    <text x="232" y="230" text-anchor="end">GPIO41</text>
+    <text x="232" y="255" text-anchor="end">GPIO40</text>
+    <text x="232" y="395" text-anchor="end">GPIO39</text>
+    <text x="232" y="420" text-anchor="end">GPIO38</text>
+    <text x="232" y="565" text-anchor="end">GPIO47</text>
+    <text x="232" y="700" text-anchor="end">GPIO21</text>
   </g>
   <g font-size="14" fill="#111827">
     <text x="720" y="145">+（公共阳极）</text>
@@ -161,8 +162,8 @@
   </g>
   <g font-size="13" fill="#374151">
     <text x="40" y="838">① 这是"只有一块板"时的接法：一台 ESP32-S3 同时接全部四个传感器，三个演示场景可在一块板上全部演完</text>
-    <text x="40" y="860">② DHT11 与红外避障改用 GPIO16/17（GPIO4/5 已被 RGB 占用）；从节点 2 搬线时必须把线挪过来，否则“温度读不出 + 灯色乱跳”；避障模块 OUT 低电平=检测到障碍</text>
-    <text x="40" y="882">③ 超声波 3.3V 供电 → ECHO 直连 GPIO15（无需分压）；若改用 5V 供电，ECHO 必须先串 1kΩ 并对地 2kΩ 分压</text>
+    <text x="40" y="860">② DHT11 与红外避障改用 GPIO47/17（GPIO42/5 已被 RGB 占用）；从节点 2 搬线时必须把线挪过来，否则“温度读不出 + 灯色乱跳”；避障模块 OUT 低电平=检测到障碍</text>
+    <text x="40" y="882">③ 超声波 3.3V 供电 → ECHO 直连 GPIO38（无需分压）；若改用 5V 供电，ECHO 必须先串 1kΩ 并对地 2kΩ 分压</text>
     <text x="40" y="904">④ RGB 为 4 线共阳：+ 接 3V3；共阴模块公共端改接 GND 并把 RGB_COMMON_ANODE 改成 0。引脚排列以丝印为准，线交叉处不连接</text>
   </g>
 </svg>

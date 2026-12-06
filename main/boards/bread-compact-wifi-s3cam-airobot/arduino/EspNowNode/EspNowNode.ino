@@ -42,7 +42,9 @@
                                // "AP 换信道 / 命令未确认"时主控会切到 500ms 快速窗口；
                                // 节点停 500ms → 一圈 13×0.5=6.5s，快速窗口内必然撞上一次
                                // （旧值 2000ms 一圈 26s，配合 3s 稳态 beacon 要转好几圈）
-#define LOST_TIMEOUT_MS 5000         // 锁定后多久收不到主控包才回 hop（配合主控快速窗口；
+#define LOST_TIMEOUT_MS 60000        // 兜底阈值：主控 beacon 会广播自己的信道，节点锁定后信道与主控一致，
+                                     // 正常永远不会再需要扫信道（主控换 AP 时它会提速 beacon 并广播新信道）。
+                                     // 真到 60 秒一包都没有（主控长时间断电/换了连不上的 AP）才回 hop 重扫。
                                      // 旧值 12s 太长，AP 换信道后要等十几秒才开始找）
 #define HOP_CHANNEL_MIN 1
 #define HOP_CHANNEL_MAX 13
@@ -66,6 +68,9 @@
 // 重复上报：主控待机时 WiFi 省电(MAX_MODEM)只在 DTIM 醒来，单包易漏；
 // 连发 EVENT_RESEND 次跨过 DTIM 周期，主控侧按 (kind, 名字) 1 秒去重。
 #define EVENT_RESEND 3
+// 播报请求（say）也连发 3 次：总时长 0.45 秒，必须小于主控的去重窗口（1 秒），
+// 否则同一条播报会被主控当成多次事件，重复响好几遍。
+#define SAY_RESEND 3
 #define kEventResendGapMs 150
 
 // 超声波：迟滞(<30cm 触发, >40cm 复位) + 距离上报降频
@@ -76,7 +81,16 @@
 #define SONAR_PERIOD_MS 100
 #define SONAR_TIMEOUT_US 30000       // pulseIn 超时(约 5m 对应 ~29ms)
 #define DIST_REPORT_DELTA_CM 3       // 距离变化达 3cm 才上报
+#define DIST_REPORT_MIN_GAP_MS 1000  // 距离上报最小间隔：人在探头前晃动时 100ms 一条会把
+                                     // 信道/队列占满（一条还要连发 3 次），say 反而被挤掉
 #define DIST_REPORT_KEEPALIVE_MS 5000
+
+// 能力清单重报限频（收到主控 beacon 时触发）。
+// 必须限频：主控异常时 beacon 会提速到 500ms，每条都重报 = 每秒 6 个 info 包，
+// 6 槽队列和 2.4G 会被 info 占满，say（报警播报）直接被挤掉——
+// 现象就是“节点日志写着 [发送] 请求播放提示音，主控一条都没收到”。
+// 主控重启的自愈不受影响：节点 5 秒收不到包会 locked=false，重锁时会立即重报。
+#define INFO_REPORT_MIN_MS 10000
 
 // DHT11 采样周期（DHT11 本身 ≤1Hz），失败重试
 #define DHT_PERIOD_MS 5000
@@ -96,20 +110,24 @@
 // ---- 厨房（节点 4）：MQ-2 烟雾/可燃气 + 火焰传感器 ----
 // 它的引脚、阈值、状态、采样实现全部在 node4_kitchen.h（下面按 NODE_ID 条件引入）。
 
-// ---- 引脚（与设计文档一致，两节点同编号便于接线）----
-#define PIN_RGB_R 4
-#define PIN_RGB_G 5
-#define PIN_RGB_B 6
-#define PIN_SONAR_TRIG 7
-#define PIN_SONAR_ECHO 15
+// ---- 引脚（全部用 ESP32-S3 开发板**右排**引脚，避开左排）----
+// 选用依据（ESP32-S3-DevKitC-1 右排 J3）：GND/TX/RX/1/2/42/41/40/39/38/37/36/35/0/45/48/47/21/20/19
+//   避开：0/45/46/3（strapping）、43/44（UART0）、19/20（USB）、33~37（OCT PSRAM）、48（板载 RGB）
+//   只剩两侧能用：1/2（ADC1）、38/39/40/41/42（可 PWM）、47/21
+// ⚠ 38~42 默认也是 JTAG（MTCK/MTDO/MTDI/MTMS），本节点不用 JTAG 调试，可当普通 IO。
+// 节点 1/2/3 的同名信号刻意用同一编号，搬线不会搞混。
+#define PIN_RGB_R 42
+#define PIN_RGB_G 41
+#define PIN_RGB_B 40
+#define PIN_SONAR_TRIG 39
+#define PIN_SONAR_ECHO 38
 #if NODE_ID == 3
-// 我的家：RGB 已占用 GPIO4/5/6，DHT11 与激光改用两个空闲脚
-// （GPIO16/17 在 S3 上是普通 IO，不撞 flash/PSRAM/USB）
-#define PIN_DHT 16
-#define PIN_LASER 17
+// 我的家：RGB 已占用 GPIO42/41/40，DHT11 与激光改用右排剩余空闲脚
+#define PIN_DHT 47
+#define PIN_LASER 21
 #elif NODE_ID == 2
-#define PIN_DHT 4
-#define PIN_LASER 5
+#define PIN_DHT 42
+#define PIN_LASER 41
 #endif
 // 厨房（节点 4）的引脚定义在 node4_kitchen.h（它不接灯/超声波，也不使用 PIN_DHT）。
 
@@ -200,6 +218,7 @@ struct OutMsg {
     char key[32];      // 合并键：去掉参数后的 "@n<id> <kind> <name>"
     char text[200];
     int left;          // 剩余连发次数
+    int total;         // 首次入队时的连发总数（日志用）
     uint32_t due_ms;   // 下一次发送时刻
 };
 
@@ -486,7 +505,7 @@ static void putText(OutMsg& m, const char* text) {
 // 入队一条待上报报文（首次由 evtTick 立即发出，后续按时间戳重发）
 // 同键合并：dist 这类状态在抖动时会每 100ms 变一次，若不去重，队列会被它占满
 // 而把 say/ok 这类事件报文挤掉（现场表现为"播报时有时无"）。
-static void queueEvent(const char* text) {
+static void queueEventEx(const char* text, int resend) {
     char key[32];
     msgKey(text, key, sizeof(key));
 
@@ -496,20 +515,39 @@ static void queueEvent(const char* text) {
     for (int i = 0; i < txq_count; i++) {
         OutMsg& c = txq[(txq_head + i) % TXQ_SIZE];
         if (c.left > 0 && strncmp(c.key, key, sizeof(key)) == 0) {
-            slot = &c;   // 同键：只更新内容，保留原有的重发节奏
+            slot = &c;   // 同键：更新内容并重新开始连发（旧计数已走过半也要重新数）
+            slot->left = resend;
+            slot->total = resend;
+            slot->due_ms = millis();
             break;
         }
     }
     if (slot == nullptr) {
         if (txq_count == TXQ_SIZE) {
-            // 队列满：丢最旧的，保留最新状态（临界区外再打日志）
-            txq_head = (txq_head + 1) % TXQ_SIZE;
+            // 队列满：优先牺牲“随时可重建”的状态报文（能力清单 / 心跳），
+            // 保住 say/ok 这类一次性事件——它们丢了就永远不会重发。
+            int victim = -1;
+            for (int i = 0; i < txq_count; i++) {
+                const OutMsg& c = txq[(txq_head + i) % TXQ_SIZE];
+                if (strstr(c.key, " info") != nullptr || strstr(c.key, " evt hb") != nullptr) {
+                    victim = i;
+                    break;
+                }
+            }
+            if (victim < 0) {
+                victim = 0;   // 没有可牺牲的：仍丢最旧
+            }
+            // victim 之后的元素整体前移一格（环形队列，按逻辑序号下标操作）
+            for (int i = victim; i < txq_count - 1; i++) {
+                txq[(txq_head + i) % TXQ_SIZE] = txq[(txq_head + i + 1) % TXQ_SIZE];
+            }
             txq_count--;
             dropped = true;
         }
         slot = &txq[(txq_head + txq_count) % TXQ_SIZE];
         memcpy(slot->key, key, sizeof(key));
-        slot->left = EVENT_RESEND;
+        slot->left = resend;
+        slot->total = resend;
         slot->due_ms = millis();
         txq_count++;
     }
@@ -519,6 +557,11 @@ static void queueEvent(const char* text) {
     if (dropped) {
         LOGF("[警告] 上行队列已满，丢弃最旧一条\n");
     }
+}
+
+// 默认连发次数的薄封装（Arduino 自动生成原型时默认参数会重复声明 → 歧义，故不用默认值）
+static void queueEvent(const char* text) {
+    queueEventEx(text, EVENT_RESEND);
 }
 
 // 状态上报（只更新主控的状态缓存，不触发播报）
@@ -537,7 +580,7 @@ static void queueEvt(const char* name, const char* arg) {
 static void queueSay(const char* name) {
     char buf[32];
     snprintf(buf, sizeof(buf), "@n%d say %s", NODE_ID, name);
-    queueEvent(buf);
+    queueEventEx(buf, SAY_RESEND);
 }
 
 // 回执去重缓存：主控重传时序号不变，同一序号只执行一次，重复到达直接重发上次回执。
@@ -633,10 +676,34 @@ public:
         text[len] = '\0';
 
         if (broadcast) {
-            // 主控 beacon（广播）：重报一次能力描述。
+            // 主控 beacon（广播）：重报一次能力描述（**限频**，原因见宏注释）。
             // 主控重启后注册表是空的，靠这条自愈；发在 loop 里做，避免在回调里做重活。
             if (strncmp(text, "@beacon", 7) == 0) {
-                info_due_ms = millis();
+                // 能收到主控广播就说明链路可用；若之前因超时把 locked 置了 false，
+                // 但主控 peer 还在（能收单播），这里直接恢复，避免永久卡在“扫描中”不发数据。
+                if (!locked && peer != nullptr) {
+                    locked = true;
+                    LOGF("[信道] 恢复锁定（收到主控广播）\n");
+                }
+                // 官方要求收发双方同信道。主控是 STA，信道由 AP 决定，
+                // 所以由主控在 beacon 里广播自己的信道，节点跟着设就行，
+                // 不用靠“收不到包就自己扫 1~13”去猜（那才是丢包的根源）。
+                const char* ch_text = text + 7;
+                while (*ch_text == ' ') {
+                    ch_text++;
+                }
+                int host_ch = atoi(ch_text);
+                if (host_ch >= HOP_CHANNEL_MIN && host_ch <= HOP_CHANNEL_MAX &&
+                    host_ch != static_cast<int>(cur_channel)) {
+                    esp_wifi_set_channel(static_cast<uint8_t>(host_ch), WIFI_SECOND_CHAN_NONE);
+                    cur_channel = static_cast<uint8_t>(host_ch);
+                    LOGF("[信道] 跟随主控切到 %d\n", host_ch);
+                }
+                static uint32_t info_report_ms = 0;
+                if (info_report_ms == 0 || millis() - info_report_ms >= INFO_REPORT_MIN_MS) {
+                    info_report_ms = millis();
+                    info_due_ms = millis();
+                }
                 // 低频证明“链路是通的”：beacon 稳态每 3 秒一条，每条都打会把真正
                 // 有用的日志冲掉，所以限频 60 秒（想看实时收发看 [发送]/[收到]）
                 static uint32_t beacon_log_ms = 0;
@@ -831,8 +898,15 @@ static void describeUplink(const char* text, char* out, size_t out_len) {
 
 // 上行连发（非阻塞：靠时间戳推进，不 delay，避免堵 loop）
 static void evtTick() {
+    // 广播 peer 没建成功才不发（tx_peer 在 setup 里创建，正常永远非空；
+    // 不能用 locked 判断：locked 只表示“主控 unicast peer 在线”，推广播并不依赖它，
+    // 拿它做开关会直接把整条上行断路（主控什么都收不到）。
+    if (tx_peer == nullptr) {
+        return;
+    }
     char buf[200];
     int left = 0;
+    int total = EVENT_RESEND;
     bool ready = false;
 
     // 临界区内只做拷贝与计数推进，真正的发送（可能阻塞）留在临界区外
@@ -843,6 +917,7 @@ static void evtTick() {
             memcpy(buf, m.text, sizeof(buf));
             m.left--;
             left = m.left;
+            total = m.total;
             if (left <= 0) {
                 txq_head = (txq_head + 1) % TXQ_SIZE;
                 txq_count--;
@@ -859,13 +934,13 @@ static void evtTick() {
     }
     bool ok = (tx_peer != nullptr) && tx_peer->sendData(buf);   // 走广播，见 setup 里的说明
     // 连发只在首包打印一行（中文描述，一眼看出在干什么）；重发仅在失败时补一行
-    if (left == EVENT_RESEND - 1) {
+    if (left == total - 1) {
         char desc[96];
         describeUplink(buf, desc, sizeof(desc));
-        LOGF("[发送] %s（第%d/%d次）%s\n", desc, EVENT_RESEND - left, EVENT_RESEND,
+        LOGF("[发送] %s（第%d/%d次）%s\n", desc, total - left, total,
              ok ? "" : "  <== 发送失败");
     } else if (!ok) {
-        LOGF("[发送] 第%d/%d次失败\n", EVENT_RESEND - left, EVENT_RESEND);
+        LOGF("[发送] 第%d/%d次失败\n", total - left, total);
     }
 }
 
@@ -924,8 +999,12 @@ static void sonarTick() {
     }
 
     // 距离上报降频：变化达标或到保活周期才发（每 100ms 全发会占满 2.4G）
-    if (last_dist < 0 || abs(cm - last_dist) >= DIST_REPORT_DELTA_CM ||
-        millis() - last_dist_ms >= DIST_REPORT_KEEPALIVE_MS) {
+    // 变化上报再加 1 秒最小间隔：人在探头前走动时 dist 会连续变几厘米，
+    // 每条都要连发 3 次，很容易把 say（报警播报）挤掉。
+    bool dist_changed = (last_dist < 0) ||
+                        (abs(cm - last_dist) >= DIST_REPORT_DELTA_CM &&
+                         millis() - last_dist_ms >= DIST_REPORT_MIN_GAP_MS);
+    if (dist_changed || millis() - last_dist_ms >= DIST_REPORT_KEEPALIVE_MS) {
         char arg[8];
         snprintf(arg, sizeof(arg), "%d", cm);
         queueEvt("dist", arg);
@@ -941,10 +1020,9 @@ static void sonarTick() {
     if (!motion_active && cm < MOTION_TRIGGER_CM) {
         motion_active = true;
         auto_off_due_ms = 0;   // 又有人了：取消排队中的自动关灯
-        // 播报**只跟着“真的自动开了灯”走**，不再是人一到就播。两个理由：
-        // ① 灯本来就亮着（语音开的 / 刚有人来过）时再播“已为你开灯”是说谎；
-        // ② 被人工接管（motion_suppress）时根本没开灯，播报同样说谎。
-        // 状态上报（evt motion 1）与播报解耦、仍无条件发 —— AI 始终能知道“有人”。
+        // 开灯与播报的关系（用户定的规则）：
+        // 只有“灯从灭到亮”（本次真的是这个节点把灯点亮的）才播报；
+        // 灯本来就亮着 → 不播（说明之前已经报过）；人工接管时没开灯 → 也不播。
         bool did_auto_on = false;
         if (!motion_suppress) {
             if (!light_on) {
@@ -952,16 +1030,16 @@ static void sonarTick() {
                 light_on = 1;
                 applyLight();
                 did_auto_on = true;
-                LOGF("[人感] 有人靠近：自动开灯（并请求播报）\n");
+                LOGF("[人感] 有人靠近：自动开灯 + 播报\n");
             } else {
-                LOGF("[人感] 有人靠近：灯已亮着，保持不动、不播报\n");
+                LOGF("[人感] 有人靠近：灯已亮着，不播报\n");
             }
         } else {
-            LOGF("[人感] 有人靠近：人工接管中，不动灯、不播报\n");   // 人工已接管，不自作主张开灯
+            LOGF("[人感] 有人靠近：人工接管中，不动灯、不播报\n");
         }
         queueEvt("motion", "1");
         if (did_auto_on) {
-            queueSay("motion");   // 只有真开了灯才播“检测到有人靠近，已为你开灯”
+            queueSay("motion");
         }
     } else if (motion_active && cm > MOTION_RELEASE_CM) {
         motion_active = false;
@@ -1107,7 +1185,7 @@ void setup() {
 
     // 1) 传感器与灯：只初始化本节点真正接了的硬件。
     //    （原先 RGB 的三个 ledcAttach 是无条件执行的，会把玄关节点的 DHT11/激光脚
-    //     （GPIO4/5）一并配成 LEDC 输出 —— 玄关节点没有 RGB，必须按条件跳过。）
+    //     （GPIO42/41）一并配成 LEDC 输出 —— 玄关节点没有 RGB，必须按条件跳过。）
 #if NODE_ID == 1 || NODE_ID == 3
     ledcAttach(PIN_RGB_R, RGB_PWM_FREQ, RGB_PWM_BITS);
     ledcAttach(PIN_RGB_G, RGB_PWM_FREQ, RGB_PWM_BITS);
@@ -1185,7 +1263,7 @@ void setup() {
 void loop() {
     hopTick();
 
-    // 锁定后失联 → 回 hop 重新发现（主控重启/换热点/换信道都能自恢复）
+    // 兜底：60 秒一包都收不到才回 hop 重扫（正常永远走不到这里）
     if (locked && millis() - last_seen_ms > LOST_TIMEOUT_MS) {
         locked = false;
         // 必须先 detach 再 delete：只 delete 的话对端表里还留着主控 MAC，

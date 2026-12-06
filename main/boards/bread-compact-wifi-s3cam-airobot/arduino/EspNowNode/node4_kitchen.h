@@ -53,11 +53,29 @@
 #define SMOKE_REPORT_DELTA 5
 #define SMOKE_REPORT_KEEPALIVE_MS 10000
 
-// ---- 引脚 ----
-#define PIN_GAS_DO 4
+// 告警持续存在时的重复提醒周期。安全事件不能"喊一次就再也不吭声"：
+// 第一次的 say 可能丢包、主控可能正在说话/重启，一直有烟一直有火却静默是最危险的。
+// 必须大于主控 Announce 的 10 秒同节点同音频冷却，否则会被主控直接丢掉。
+#define ALARM_REPEAT_MS 30000
+// 火焰状态保活：只在边沿上报的话，那条报文一丢主控就永远以为"没火"
+#define FLAME_REPORT_KEEPALIVE_MS 10000
+
+// ---- 引脚（全部用 ESP32-S3 开发板右排；AO 仍必须 ADC1）----
+// GAS_DO / FLAME_DO 用右排数字脚 39/38；GAS_AO / FLAME_AO 用右排的 ADC1 脚 1/2。
+#define PIN_GAS_DO 39
 #define PIN_GAS_AO 1
-#define PIN_FLAME_DO 5
+#define PIN_FLAME_DO 38
 #define PIN_FLAME_AO 2   // 火焰强度模拟量（预留：固件只用 DO 判有无明火）
+
+// ---- 本地报警硬件（可选，不插也不影响传感器）----
+// 两个轻触按钮：另一端接 GND，按下 = 拉低（内部上拉）。模拟与传感器检测完全同一条报警链路。
+// 蜂鸣器：2 脚，VCC 接 3V3、另一脚接 GPIO42。
+#define PIN_BTN_SMOKE 40      // 轻触按钮：模拟烟雾异常
+#define PIN_BTN_FLAME 41      // 轻触按钮：模拟火焰异常
+#define PIN_BUZZER 42         // 2 脚蜂鸣器
+#define BUZZER_ACTIVE 1       // 1 = 有源蜂鸣器（高电平就响）；0 = 无源（用 tone() 输出 2kHz）
+#define BTN_DEBOUNCE_MS 50    // 按钮去抖（松开后才能再次触发）
+#define BUZZER_ALARM_MS 3000  // 每次报警响多久（响完自停，不持续占用）
 
 // ============================== 运行状态 ==============================
 
@@ -73,10 +91,76 @@ static uint32_t gas_ms = 0;
 static uint32_t gas_warm_log_ms = 0;  // “预热中”日志限频
 static int last_flame = -1;           // 上次火焰状态（-1 = 上电首帧还没读到）
 static uint32_t flame_ms = 0;
+static uint32_t last_flame_report_ms = 0;   // 上次上报火焰状态（保活用）
+static uint32_t gas_do_warn_ms = 0;         // “DO 异常”提示限频
+static uint32_t last_smoke_alarm_ms = 0;    // 上次“烟雾告警”提醒时刻（重复提醒用）
+static uint32_t last_flame_alarm_ms = 0;    // 上次“火焰告警”提醒时刻
+
+// 本地报警硬件状态
+static bool buzzer_on = false;        // 蜂鸣器是否在响
+static uint32_t buzzer_until_ms = 0;  // 响到什么时候（到点自停）
+static bool btn_smoke_down = false;   // 按钮当前是否按住（用于只取下降沿）
+static bool btn_flame_down = false;
+static uint32_t btn_smoke_ms = 0;     // 上次触发时刻（去抖）
+static uint32_t btn_flame_ms = 0;
 
 // 依赖主文件（定义在本文件之后，先声明原型）
 static void queueEvt(const char* name, const char* arg);
 static void queueSay(const char* name);
+
+// ===================== 本地报警（蜂鸣器 + 两个模拟按钮）=====================
+
+static void buzzerBeep() {
+#if BUZZER_ACTIVE
+    digitalWrite(PIN_BUZZER, HIGH);   // 有源：给高电平就响
+#else
+    tone(PIN_BUZZER, 2000);           // 无源：靠方波驱动
+#endif
+    buzzer_on = true;
+    buzzer_until_ms = millis() + BUZZER_ALARM_MS;
+}
+
+static void buzzerSilence() {
+#if BUZZER_ACTIVE
+    digitalWrite(PIN_BUZZER, LOW);
+#else
+    noTone(PIN_BUZZER);
+#endif
+    buzzer_on = false;
+}
+
+static void buzzerTick() {
+    // 到点自停：报警声只响 BUZZER_ALARM_MS，不持久占着，避免半夜一直叫
+    if (buzzer_on && (int32_t)(millis() - buzzer_until_ms) >= 0) {
+        buzzerSilence();
+    }
+}
+
+// 模拟按钮：与真实传感器走完全相同的链路（queueEvt 上报 + queueSay 播报 + 蜂鸣器），
+// 只多一步“假装检测到了”。用于没接传感器时演示/验证主控的报警与钉钉推送。
+static void fireSimulatedAlarm(const char* evt_name, const char* evt_value) {
+    LOGF("[按钮] 模拟 %s 报警\n", evt_name);
+    queueEvt(evt_name, evt_value);
+    queueSay(evt_name);
+    buzzerBeep();
+}
+
+static void buttonTick() {
+    uint32_t now = millis();
+    bool smoke_down = (digitalRead(PIN_BTN_SMOKE) == LOW);   // 按下 = 拉低（INPUT_PULLUP）
+    if (smoke_down && !btn_smoke_down && (now - btn_smoke_ms) >= BTN_DEBOUNCE_MS) {
+        btn_smoke_ms = now;
+        fireSimulatedAlarm("smoke", "99");   // 浓度报 99（满量程），与真实告警的语义一致
+    }
+    btn_smoke_down = smoke_down;
+
+    bool flame_down = (digitalRead(PIN_BTN_FLAME) == LOW);
+    if (flame_down && !btn_flame_down && (now - btn_flame_ms) >= BTN_DEBOUNCE_MS) {
+        btn_flame_ms = now;
+        fireSimulatedAlarm("flame", "1");
+    }
+    btn_flame_down = flame_down;
+}
 
 // ===================== 能力处理函数（动作 → 结果文本）=====================
 
@@ -166,27 +250,43 @@ static void gasTick() {
         last_smoke = smoke_level;
         last_smoke_ms = millis();
         if (!warm) {
-            LOGF("[燃气] 浓度 %d（DO=%s%s）\n", smoke_level, do_raw ? "HIGH" : "LOW",
-                 do_triggered ? "，超过电位器阈值" : "");
+            LOGF("[燃气] 浓度 %d（DO=%s）\n", smoke_level, do_raw ? "HIGH" : "LOW");
         }
     }
 
-    // 报警：DO（电位器阈值）与浓度阈值是两套判据，取“或”。
-    // DO 翻低时把有效浓度抬到触发线，避免“电位器已经报了、浓度只到 50”绕过告警；
-    // 解除则要求 DO 恢复且浓度回落到 GAS_RELEASE 以下（迟滞防抖）。
+    // 报警：DO（电位器阈值）与浓度阈值是两套判据，取“或”，但 DO 必须和浓度互相印证。
+    // 真漏气时 AO 一定跟着涨；如果 DO 一直是 LOW 而浓度几乎为 0，那不是漏气，而是
+    // 电位器拧太灵敏 / DO 没接到模块 / 模块没供电（悬空或常低）。仅凭 DO 就报警的话，
+    // 现象就是“浓度 0 却每 30 秒播一次厨房燃气泄漏”，而且怎么换模块都停不下来。
+    // 所以只在浓度已经上来（>= 触发线的一半）时才采纳 DO 的“超标”判定。
     int eff = smoke_level;
-    if (do_triggered && eff < GAS_TRIGGER) {
-        eff = GAS_TRIGGER;
+    const bool do_trusted = do_triggered && smoke_level >= (GAS_TRIGGER / 2);
+    if (do_trusted && eff < GAS_TRIGGER) {
+        eff = GAS_TRIGGER;   // 电位器已报、浓度还不够：按触发线算，避免绕过告警
+    }
+    // DO 触发但浓度极低 → 限频提示一次，指明是接线/电位器问题（不是漏气）
+    if (do_triggered && !do_trusted && (millis() - gas_do_warn_ms >= 30000)) {
+        gas_do_warn_ms = millis();
+        LOGF("[燃气] DO 持续为低但浓度仅 %d（AO=%d mV 基线=%d mV），已忽略 —— 查电位器是否过灵敏/DO 是否接到 GPIO%d\n",
+             smoke_level, mv, gas_base_mv, PIN_GAS_DO);
     }
     if (!warm) {
         if (!smoke_alarm && eff >= GAS_TRIGGER) {
             smoke_alarm = true;
+            last_smoke_alarm_ms = millis();
             LOGF("[燃气] 浓度 %d（DO=%s）超过阈值，报警\n", smoke_level, do_raw ? "HIGH" : "LOW");
+            buzzerBeep();
             queueSay("smoke");   // 主控播 smoke.mp3；同一 (节点,名字) 有 10 秒冷却
         } else if (smoke_alarm && eff <= GAS_RELEASE) {
             smoke_alarm = false;
             LOGF("[燃气] 浓度回落到 %d（DO=%s），告警解除\n", smoke_level,
                  do_raw ? "HIGH" : "LOW");
+        } else if (smoke_alarm && (millis() - last_smoke_alarm_ms) >= ALARM_REPEAT_MS) {
+            // 一直超标就一直提醒：第一次的播报可能丢包或主控正忙，静默才是最危险的
+            last_smoke_alarm_ms = millis();
+            LOGF("[燃气] 仍在报警（浓度 %d），重复提醒\n", smoke_level);
+            buzzerBeep();
+            queueSay("smoke");
         }
     }
 }
@@ -212,6 +312,20 @@ static void flameTick() {
     flame_ms = millis();
     int v = readFlame();
     if (v == last_flame) {
+        // 状态没变：明火还在就一直每 FLAME_REPORT_KEEPALIVE_MS 重报状态（丢一条不等于没火），
+        // 并且每 ALARM_REPEAT_MS 再喊一次，不能只喊一声就静默。
+        if (v == 1) {
+            if ((millis() - last_flame_report_ms) >= FLAME_REPORT_KEEPALIVE_MS) {
+                last_flame_report_ms = millis();
+                queueEvt("flame", "1");
+            }
+            if ((millis() - last_flame_alarm_ms) >= ALARM_REPEAT_MS) {
+                last_flame_alarm_ms = millis();
+                LOGF("[火焰] 仍有明火，重复提醒\n");
+                buzzerBeep();
+                queueSay("flame");
+            }
+        }
         return;
     }
     delay(2);
@@ -223,6 +337,7 @@ static void flameTick() {
     bool first_read = (last_flame < 0);
     last_flame = v;
     if (first_read) {
+        last_flame_report_ms = millis();   // 首帧只记录不播，但计时起点要设置，避免立刻触发保活重报
         LOGF("[火焰] 上电首帧：%s（引脚=%s）\n", v ? "检测到火焰" : "无火焰",
              readFlameDoRaw() ? "HIGH" : "LOW");
         return;
@@ -230,8 +345,11 @@ static void flameTick() {
     LOGF("[火焰] %s（引脚=%s）\n", v ? "检测到火焰" : "无火焰",
          readFlameDoRaw() ? "HIGH" : "LOW");
     queueEvt("flame", v ? "1" : "0");
+    last_flame_report_ms = millis();
     if (v == 1) {
-        queueSay("flame");   // 只有“检测到明火”这个边沿才播报
+        last_flame_alarm_ms = millis();
+        buzzerBeep();
+        queueSay("flame");   // “检测到明火”这个边沿播报一次，之后靠周期重复提醒
     }
 }
 
@@ -240,14 +358,26 @@ static void flameTick() {
 static void kitchenSetup() {
     // 两个模块的 DO 都是数字输出；模拟量只用 MQ-2 那一路（火焰只用 DO 判有无）。
     // AO 显式指定 11db 衰减（约 0~3.1V 量程，与默认值一致，写出来是为了让看接线的人一眼看到量程）。
-    pinMode(PIN_GAS_DO, INPUT);
-    pinMode(PIN_FLAME_DO, INPUT);
+    // 必须开内部上拉：MQ-2 / 火焰模块都是"低电平 = 触发"，
+    // 一旦 DO 没接好/模块没供电，悬空引脚会被读成 LOW → 固件直接当成"一直有燃气/明火"，
+    // 于是每 30 秒重复报警（现象：没触发却一直播厨房燃气泄漏）。
+    // 模块 DO 是推挽输出，接好时上拉不起作用，不影响正常读数。
+    pinMode(PIN_GAS_DO, INPUT_PULLUP);
+    pinMode(PIN_FLAME_DO, INPUT_PULLUP);
     analogSetPinAttenuation(PIN_GAS_AO, ADC_11db);
+
+    // 本地报警硬件：两个按钮接 GND（内部上拉，按下为低），蜂鸣器默认静音
+    pinMode(PIN_BTN_SMOKE, INPUT_PULLUP);
+    pinMode(PIN_BTN_FLAME, INPUT_PULLUP);
+    pinMode(PIN_BUZZER, OUTPUT);
+    buzzerSilence();
 }
 
 static void kitchenTick() {
     gasTick();
     flameTick();
+    buttonTick();   // 模拟按钮：点一下就报警（与传感器同一条链路）
+    buzzerTick();   // 报警声响够时间后自停
 }
 
 #endif   // NODE4_KITCHEN_H

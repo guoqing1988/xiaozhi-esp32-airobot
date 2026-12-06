@@ -161,8 +161,15 @@ void EspNowHome::BeaconTimerCb(void* arg) {
 
     // 节点靠这条广播锁定信道并学习主控 MAC（数据来自未注册 peer → 走节点的 onNewPeer 回调）；
     // 节点每次收到 beacon 都会重发 info（能力自描述），所以主控重启后注册表能自愈。
-    static const char kBeacon[] = "@beacon 1";
-    esp_now_send(kBroadcastMac, reinterpret_cast<const uint8_t*>(kBeacon), strlen(kBeacon));
+    // 内容带主控当前信道（官方做法：发送/接收双方必须同信道）：节点直接跟随它，
+    // 不再靠“收不到包就自己扫 1~13”猜，避免误判导致的上行丢包。
+    char beacon[24];
+    int beacon_len = snprintf(beacon, sizeof(beacon), "@beacon %u",
+                              static_cast<unsigned>(self->last_channel_));
+    if (beacon_len > 0) {
+        esp_now_send(kBroadcastMac, reinterpret_cast<const uint8_t*>(beacon),
+                     static_cast<size_t>(beacon_len));
+    }
 
     self->beacon_count_++;
     // 启动期快发 kBeaconFastCount 次，之后稳态；处于快速窗口时再提速

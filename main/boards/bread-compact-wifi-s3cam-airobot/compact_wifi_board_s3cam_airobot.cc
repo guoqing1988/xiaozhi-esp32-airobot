@@ -1570,12 +1570,48 @@ private:
                  (names[0] == '\0') ? "(空)" : names);
     }
 
-    void Announce(int node_id, const char* name) {
+    // 设备状态转中文名：排查“播报被跳过”时必须知道到底是哪个状态把播报堵住了
+    // （用户看到屏幕是待机，但状态机可能停在 Listening/Connecting/Notifying）。
+    static const char* DeviceStateName(DeviceState s) {
+        switch (s) {
+            case kDeviceStateUnknown: return "未知";
+            case kDeviceStateStarting: return "启动中";
+            case kDeviceStateWifiConfiguring: return "配网中";
+            case kDeviceStateIdle: return "待机";
+            case kDeviceStateConnecting: return "连接中";
+            case kDeviceStateListening: return "聆听中";
+            case kDeviceStateSpeaking: return "说话中";
+            case kDeviceStateNotifying: return "通知中";
+            case kDeviceStateUpgrading: return "升级中";
+            case kDeviceStateActivating: return "激活中";
+            case kDeviceStateAudioTesting: return "音频测试";
+            case kDeviceStateFatalError: return "致命错误";
+        }
+        return "?";
+    }
+
+    // 返回 true 仅表示“真的播起来了”。调用方（安全事件）据此决定是否回退内置提示音：
+    // 文件不存在 / 正在冷却 / 播放器不可用时必须能听懂，不能静默。
+    // 同一 (节点, 音频名) 是否还在播报冷却窗口内。
+    // 节点对同一条事件会连发 3 次（防丢包），这里必须能识别“就是刚刚那条”，
+    // 否则安全事件会走“mp3 → 冷却失败 → 回退内置音”的路径，听起来像重复报警。
+    bool AnnounceCooling(int node_id, const char* name) {
+        int64_t now = EspNowHome::NowMs();
+        for (const auto& c : announce_cool_) {
+            if (c.used && c.node_id == node_id && strcmp(name, c.name) == 0 &&
+                (now - c.ts_ms) < kAnnounceCooldownMs) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool Announce(int node_id, const char* name) {
 #ifdef CONFIG_XIAOZHI_AIROBOT_ENABLE_TF_CARD
-        if (!sd_card_mounted_) return;
+        if (!sd_card_mounted_) return false;
         if (node_id < 1 || node_id > EspNowHome::kMaxNodes) {
             ESP_LOGE(TAG_ESPNOW, "播报跳过: 节点号非法 (node=%d)", node_id);
-            return;
+            return false;
         }
         // 必须走 GetMusicPlayer() 懒创建：music_player_ 原本只在“放过歌 / 闹钟响过 /
         // 网页上传过文件”之后才被创建。用户插卡拷好提示音、开机直接挥手触发时，
@@ -1584,21 +1620,19 @@ private:
         LocalMusicPlayer* player = GetMusicPlayer();
         if (player == nullptr) {
             ESP_LOGE(TAG_ESPNOW, "播报跳过: 播放器创建失败(未插卡?)");
-            return;
+            return false;
         }
         // 对话/播报中不插嘴：本地播放本身会把状态钉在 Speaking，天然串行
         if (Application::GetInstance().GetDeviceState() != kDeviceStateIdle) {
-            ESP_LOGI(TAG_ESPNOW, "播报跳过: 设备忙(非待机), %s", name);
-            return;
+            // 打具体状态：只说“设备忙”无法判断是说话中、聆听中还是卡在连接中
+            ESP_LOGI(TAG_ESPNOW, "播报跳过: 设备忙(状态=%s), %s",
+                     DeviceStateName(Application::GetInstance().GetDeviceState()), name);
+            return false;
         }
         int64_t now = EspNowHome::NowMs();
-        for (const auto& c : announce_cool_) {
-            if (c.used && c.node_id == node_id && strcmp(name, c.name) == 0 &&
-                (now - c.ts_ms) < kAnnounceCooldownMs) {
-                ESP_LOGI(TAG_ESPNOW, "播报跳过: 冷却中(还剩 %lld ms), %s",
-                         (long long)(kAnnounceCooldownMs - (now - c.ts_ms)), name);
-                return;
-            }
+        if (AnnounceCooling(node_id, name)) {
+            ESP_LOGI(TAG_ESPNOW, "播报跳过: 冷却中, %s", name);
+            return false;
         }
         if (player->PlayAnnounce(name)) {
             // 只有真的播起来才记冷却；同一 (节点,名字) 覆盖旧槽位，不刷爆表
@@ -1626,17 +1660,68 @@ private:
             snprintf(slot->name, sizeof(slot->name), "%s", name);
             slot->ts_ms = now;
             ESP_LOGI(TAG_ESPNOW, "播报开始: %s.mp3", name);
+            return true;
         } else {
             ESP_LOGE(TAG_ESPNOW,
                      "播报失败: 打不开 /sdcard/announce/%s.mp3 (文件不存在/未插卡? "
                      "从网页「歌曲管理」下方的提示音槽位上上传)",
                      name);
             LogAnnounceDir();  // 顺带列出目录里到底有什么，方便对照文件名
+            return false;
         }
 #else
         (void)node_id;
         (void)name;
+        return false;
 #endif
+    }
+
+    // 安全事件（P0）：烟雾 / 明火。与普通 say 事件的区别只有三点：
+    //   ① 设备忙（speaking）也播：先抢占音频输出再播；
+    //   ② 没插卡也响：用内置提示音，不依赖 TF 卡里的 smoke.mp3 / flame.mp3；
+    //   ③ 其余逻辑不变（冷却、钉钉记录仍走原来那两条）。
+    static bool IsSafetyEvent(const char* name) {
+        return name != nullptr && (strcmp(name, "smoke") == 0 || strcmp(name, "flame") == 0);
+    }
+
+    void AnnounceSafety(int node_id, const char* name) {
+        auto& app = Application::GetInstance();
+        // 冷却中说明刚刚已经播过同一条事件（节点会连发 3 次防丢包）：
+        // 直接忽略，既不重复响，也不打断用户正在进行的对话。
+        if (AnnounceCooling(node_id, name)) {
+            ESP_LOGI(TAG_ESPNOW, "安全事件冷却中，忽略重复上报: %s", name);
+            return;
+        }
+#ifdef CONFIG_XIAOZHI_AIROBOT_ENABLE_TF_CARD
+        // 1) 停本地音乐（否则会和报警音叠在一起）
+        if (music_player_ != nullptr && music_player_->IsPlaying()) {
+            music_player_->Stop();
+        }
+#endif
+        // 2) 抢占：**任何非待机状态都要先回到待机**，不只是“说话中”。
+        //    以前只处理 Speaking，于是“聆听中”触发报警会走成这样：
+        //      Announce() 判「设备忙(状态=聆听中)」→ 返回 false → 回退内置提示音
+        //    → 用户听到一声闷闷的默认音，而且状态还停在聆听中、没有切回待机。
+        //    Listening/Connecting → Idle 都是状态机允许的合法迁移。
+        //    AbortSpeaking() 只是“置标记 + 发协议消息”通知服务端停止（不等回执），
+        //    真正把本地状态拉回来靠 SetDeviceState(idle)——与 BOOT 键打断同一套做法。
+        if (app.GetDeviceState() != kDeviceStateIdle) {
+            app.AbortSpeaking(kAbortReasonNone);
+            app.SetDeviceState(kDeviceStateIdle);
+        }
+        // 3) 播报：有卡优先播节点专属 mp3（此刻已是 idle，不会被 Announce 的忙跳过）；
+        //    没卡用内置提示音，保证“断网 / 没插卡也一定能响”。
+        bool played = false;
+#ifdef CONFIG_XIAOZHI_AIROBOT_ENABLE_TF_CARD
+        // 必须看返回值：announce/<name>.mp3 不存在时 Announce 会静默失败，
+        // 以前这里无条件当成功 → 没上传提示音就“什么声音都没有”。
+        if (sd_card_mounted_ && GetMusicPlayer() != nullptr) {
+            played = Announce(node_id, name);
+        }
+#endif
+        if (!played) {
+            app.PlaySound(Lang::Sounds::OGG_EXCLAMATION);
+        }
     }
 
     // 上行事件在主任务上下文处理（传输层回调里已用 Schedule 切回来）
@@ -1649,7 +1734,12 @@ private:
                  name.c_str(), arg.c_str());
         (void)ts_ms;
         if (kind == "say") {
-            Announce(node_id, name.c_str());
+            // 安全事件（P0）优先：设备忙/没插卡也要报警，不能被“播报跳过”吞掉
+            if (IsSafetyEvent(name.c_str())) {
+                AnnounceSafety(node_id, name.c_str());
+            } else {
+                Announce(node_id, name.c_str());
+            }
             // 报警推送：所有节点播报事件都会记入目录（供网页勾选）；是否真发由配置决定。
             // NotifyEvent 只入队，不阻塞主任务。
             if (dingtalk_ != nullptr) {

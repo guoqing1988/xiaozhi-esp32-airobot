@@ -68,7 +68,10 @@ public:
     static constexpr int64_t kOfflineMs = 15000;     // 主控侧判离线（节点侧回 hop 是 5s，勿混）
     static constexpr int64_t kDedupWindowMs = 1000;  // 上行去重窗口（抵消节点 3 连发）
     static constexpr int kBeaconFastMs = 500;        // 启动期 / 快速窗口 beacon 周期
-    static constexpr int kBeaconSlowMs = 3000;       // 稳态 beacon 周期
+    // 稳态 beacon 周期。原值 3000：主控待机是 WIFI_PS_MAX_MODEM（只在 DTIM 醒来），
+    // beacon 实际到达会在 3~6s 抖动，节点超时阈值贴着它就频繁误判断线→跳信道→
+    // 期间的事件包（say 播报）全丢。改 1s：节点稳定锁定，代价只是待机每秒一次单包射频唤醒。
+    static constexpr int kBeaconSlowMs = 1000;
     static constexpr int kBeaconFastCount = 60;      // 启动期快发次数（≈30 秒）
     static constexpr int kMaxPacketLen = 200;        // 单包上限（IDF v1.0 上限 250B）
 
