@@ -72,10 +72,16 @@
 // 蜂鸣器：2 脚，VCC 接 3V3、另一脚接 GPIO42。
 #define PIN_BTN_SMOKE 40      // 轻触按钮：模拟烟雾异常
 #define PIN_BTN_FLAME 41      // 轻触按钮：模拟火焰异常
-#define PIN_BUZZER 42         // 2 脚蜂鸣器
+#define PIN_BUZZER 42         // 2 脚蜂鸣器（必须经 NPN 三极管驱动，见 README）
 #define BUZZER_ACTIVE 1       // 1 = 有源蜂鸣器（高电平就响）；0 = 无源（用 tone() 输出 2kHz）
 #define BTN_DEBOUNCE_MS 50    // 按钮去抖（松开后才能再次触发）
-#define BUZZER_ALARM_MS 3000  // 每次报警响多久（响完自停，不持续占用）
+// 报警音用**断续节拍**（“滴 滴 滴”）而不是一声长鸣：
+// ① 长鸣在嘈杂厨房里容易被当成抽油烟机/故障音，断续声辨识度高得多；
+// ② 有源蜂鸣器长鸣会把电流和温升一直挂着；
+// 10 声 ×（响 180ms + 停 120ms）≈ 3 秒后自停，不持续扰民。
+#define BUZZER_BEEP_ON_MS 180
+#define BUZZER_BEEP_OFF_MS 120
+#define BUZZER_BEEP_COUNT 10
 
 // ============================== 运行状态 ==============================
 
@@ -97,8 +103,9 @@ static uint32_t last_smoke_alarm_ms = 0;    // 上次“烟雾告警”提醒时
 static uint32_t last_flame_alarm_ms = 0;    // 上次“火焰告警”提醒时刻
 
 // 本地报警硬件状态
-static bool buzzer_on = false;        // 蜂鸣器是否在响
-static uint32_t buzzer_until_ms = 0;  // 响到什么时候（到点自停）
+static bool buzzer_on = false;        // 蜂鸣器此刻是否在响
+static int buzzer_left = 0;           // 本轮还剩几声没叫
+static uint32_t buzzer_next_ms = 0;   // 下一次开/关的时刻（节拍由 buzzerTick 推）
 static bool btn_smoke_down = false;   // 按钮当前是否按住（用于只取下降沿）
 static bool btn_flame_down = false;
 static uint32_t btn_smoke_ms = 0;     // 上次触发时刻（去抖）
@@ -110,14 +117,13 @@ static void queueSay(const char* name);
 
 // ===================== 本地报警（蜂鸣器 + 两个模拟按钮）=====================
 
-static void buzzerBeep() {
+static void buzzerSound() {
 #if BUZZER_ACTIVE
-    digitalWrite(PIN_BUZZER, HIGH);   // 有源：给高电平就响
+    digitalWrite(PIN_BUZZER, HIGH);   // 有源：给高电平就响（经 NPN 低边开关驱动）
 #else
     tone(PIN_BUZZER, 2000);           // 无源：靠方波驱动
 #endif
     buzzer_on = true;
-    buzzer_until_ms = millis() + BUZZER_ALARM_MS;
 }
 
 static void buzzerSilence() {
@@ -129,10 +135,27 @@ static void buzzerSilence() {
     buzzer_on = false;
 }
 
+// 触发一轮报警音：只登记“要叫几声”，真正的开关节奏交给 buzzerTick。
+// 报警期间再次触发（如 30 秒重复提醒）会重新从第一声开始，不会叠加。
+static void buzzerBeep() {
+    buzzer_left = BUZZER_BEEP_COUNT;
+    buzzer_next_ms = millis();   // 立刻叫第一声
+}
+
 static void buzzerTick() {
-    // 到点自停：报警声只响 BUZZER_ALARM_MS，不持久占着，避免半夜一直叫
-    if (buzzer_on && (int32_t)(millis() - buzzer_until_ms) >= 0) {
+    if (buzzer_left <= 0) {
+        return;
+    }
+    if ((int32_t)(millis() - buzzer_next_ms) < 0) {
+        return;   // 没到下一个翻转点
+    }
+    if (buzzer_on) {
         buzzerSilence();
+        buzzer_left--;                                  // 一声叫完
+        buzzer_next_ms = millis() + BUZZER_BEEP_OFF_MS;
+    } else {
+        buzzerSound();
+        buzzer_next_ms = millis() + BUZZER_BEEP_ON_MS;
     }
 }
 
