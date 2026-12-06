@@ -6,8 +6,9 @@
      本地报警硬件（可选）：GPIO40/41 接轻触按钮（另一端接 GND，按下=拉低）模拟烟雾/火焰，
      GPIO42 经 1kΩ 到 NPN 基极驱动 5V 有源蜂鸣器（E→GND，+→5V，−→C），报警时滴滴滴约 3 秒自停。
      蜂鸣器不能直连 GPIO：S3 单脚约 20mA / 3.3V，直连必然很小声，必须走三极管 + 5V。
+     3 脚模块（VCC/GND/I-O）自带三极管：VCC 接 3V3（接 5V 时阈值≈3.5V > 3.3V，反而不触发）。
      画法：线与线交叉处用白底"跳线"断开，表示不相连；模块引脚物理排列以实物丝印为准。 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1065" width="1120" height="1065"
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1100" width="1120" height="1100"
      font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',Arial,sans-serif">
   <rect x="0" y="0" width="1120" height="1035" fill="#ffffff"/>
 
@@ -159,7 +160,8 @@
   <text x="870" y="950" text-anchor="middle" font-size="14" font-weight="bold" fill="#312e81">有源蜂鸣器（2 脚，需 NPN 驱动）</text>
   <text x="870" y="967" text-anchor="middle" font-size="11.5" fill="#3730a3">GPIO42 → 1kΩ → B；E → GND</text>
   <text x="870" y="983" text-anchor="middle" font-size="11.5" fill="#3730a3">蜂鸣器 + → 5V，− → C；滴滴滴约 3 秒</text>
+  <text x="40" y="1065" font-size="13" fill="#047857">⑧ 3 脚模块：VCC → 3V3、GND → GND、I-O → GPIO42（接 5V 不触发）</text>
 
-  <text x="40" y="1030" font-size="13" fill="#374151">⑥ 按钮走与真实传感器完全相同的链路（queueEvt + queueSay + 蜂鸣），点一下就报警；无源蜂鸣器把 BUZZER_ACTIVE 改成 0</text>
-  <text x="40" y="1050" font-size="13" fill="#b91c1c">⑦ 蜂鸣器直连 GPIO 必定很小声（20mA / 3.3V 不够）：必须 GPIO42→1kΩ→NPN 基极，蜂鸣器由 5V 供电，见 README</text>
+  <text x="40" y="1025" font-size="13" fill="#374151">⑥ 按钮走与真实传感器完全相同的链路（queueEvt + queueSay + 蜂鸣），点一下就报警；无源蜂鸣器把 BUZZER_ACTIVE 改成 0</text>
+  <text x="40" y="1045" font-size="13" fill="#b91c1c">⑦ 蜂鸣器直连 GPIO 必定很小声（20mA / 3.3V 不够）：必须 GPIO42→1kΩ→NPN 基极，蜂鸣器由 5V 供电，见 README</text>
 </svg>

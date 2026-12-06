@@ -220,6 +220,8 @@
    - 节点 4 额外接了**两个模拟按钮（GPIO40/41）+ 蜂鸣器（GPIO42）**：按钮走与真实传感器完全相同的链路
      （`queueEvt` + `queueSay` + 蜂鸣），但不修改 `smoke_alarm` / `last_flame` 真实告警状态，
      用于没接传感器时验证“报警 → 语音抢占 → 钉钉推送”整条链路。
+     蜂鸣器不能直连 GPIO（3.3V/20mA 必然小声）；3 脚模块自带三极管且 **VCC 要接 3V3**——
+     接 5V 时 CMOS 阈值升到 ≈3.5V，ESP32 的 3.3V 高电平反而触发不了（[踩坑 29](10-pitfalls.md)）。
   - **解除通知**：燃气浓度回落到 `GAS_RELEASE` 以下、或明火熄灭（`v == 0` 边沿）时，节点发
      `evt clear <原事件>`（`clear smoke` / `clear flame`）。它走 `evt` 通道，所以**不播报**，
      主控只把它拼成 `clear_smoke` / `clear_flame` 推钉钉（详见 [07](07-alarm-and-dingtalk.md)）。
