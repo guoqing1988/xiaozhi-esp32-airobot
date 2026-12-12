@@ -73,10 +73,10 @@
 #define SAY_RESEND 3
 #define kEventResendGapMs 150
 
-// 超声波：迟滞(<30cm 触发, >40cm 复位) + 距离上报降频
+// 超声波：迟滞(<10cm 触发, >40cm 复位) + 距离上报降频
 // （距离每 100ms 采一次，但只在变化达标或保活周期到了才上报，避免刷屏占 2.4G）
-#define MOTION_TRIGGER_CM 30
-#define MOTION_RELEASE_CM 40
+#define MOTION_TRIGGER_CM 10         //<10cm 判“有人”
+#define MOTION_RELEASE_CM 15         //>15cm 复位
 #define MOTION_AUTO_OFF_MS 30000     // 人离开后多久自动关灯（只关"人来自动开的"那盏；0 = 不自动关）
 #define SONAR_PERIOD_MS 100
 #define SONAR_TIMEOUT_US 30000       // pulseIn 超时(约 5m 对应 ~29ms)
