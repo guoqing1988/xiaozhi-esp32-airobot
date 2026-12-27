@@ -34,6 +34,7 @@
 |------|------|
 | [arduino/MecanumRobot/README.md](arduino/MecanumRobot/README.md) | 麦克纳姆轮下位机完整手册：依赖库、编译烧录、串口指令、巡线、PS2 手柄、网页按需诊断、排错 |
 | [arduino/EspNowNode/README.md](arduino/EspNowNode/README.md) | ESP-NOW 居家节点完整手册：节点逻辑、协议、能力表、节点 1~4 接线（**含节点 4 模拟按钮 + 蜂鸣器**）、编译烧录、串口日志、排错 |
+| [arduino/EspNowCar/README.md](arduino/EspNowCar/README.md) | ESP-NOW 小车底座（ESP8266 + L298N + 头部云台舵机）手册：接线、协议（明文 `@n5 plain`）、能力表、安全看门狗、编译烧录、排错 |
 | [arduino/MecanumRobot/wiring_esp32s3_uno.svg](arduino/MecanumRobot/wiring_esp32s3_uno.svg) | ESP32 ↔ Arduino UNO 完整接线图（电池 / 供电 / 分压电阻 / 信号） |
 | [node1](arduino/EspNowNode/wiring-node1.png) · [node2](arduino/EspNowNode/wiring-node2.png) · [node3](arduino/EspNowNode/wiring-node3.png) · [node4](arduino/EspNowNode/wiring-node4.png)（PNG）<br>[node1](arduino/EspNowNode/wiring-node1.svg) · [node2](arduino/EspNowNode/wiring-node2.svg) · [node3](arduino/EspNowNode/wiring-node3.svg) · [node4](arduino/EspNowNode/wiring-node4.svg)（SVG） | ESP-NOW 节点 1~4 接线图（PNG 便于手机/微信查看，SVG 便于放大打印） |
 
@@ -84,3 +85,4 @@ esptool.exe --chip esp32s3 -p COM4 -b 460800 write-flash --flash-mode dio --flas
 | 节点天天「扫描中」、播报时有时无 | [踩坑 27](docs/10-pitfalls.md)、[06 ESP-NOW](docs/06-espnow-and-network.md) |
 | 没触发却一直播燃气泄漏 / 温湿度正常却报高温 | [踩坑 28](docs/10-pitfalls.md) |
 | 与官方上游代码合并 | [11 与上游合并提示](docs/11-upstream-merge.md) |
+| 底座切换无效 / ESP-NOW 小车没反应 / 网页选小车离线 | [06 ESP-NOW](docs/06-espnow-and-network.md)、[arduino/EspNowCar/README.md](arduino/EspNowCar/README.md) |

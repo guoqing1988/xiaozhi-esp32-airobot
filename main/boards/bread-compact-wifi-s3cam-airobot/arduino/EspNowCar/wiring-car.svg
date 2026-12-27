@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="860" viewBox="0 0 1100 860" font-family="Arial, 'Microsoft YaHei', sans-serif">
+  <rect width="1100" height="860" fill="#ffffff"/>
+
+  <text x="550" y="26" text-anchor="middle" font-size="21" font-weight="bold">EspNowCar 接线图（ESP8266 NodeMCU + 迷你 L298N + 头部舵机）</text>
+  <text x="550" y="48" text-anchor="middle" font-size="13" fill="#b91c1c">迷你 L298N 没有 ENA/ENB：IN1(右轮PWM) IN2(右轮方向) IN3(左轮PWM) IN4(左轮方向)，全部左侧输入排针</text>
+
+  <!-- ================= NodeMCU ================= -->
+  <rect x="60" y="90" width="240" height="490" rx="10" fill="#1f2937" stroke="#111827" stroke-width="2"/>
+  <text x="180" y="118" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="bold">ESP8266 NodeMCU</text>
+  <g fill="#e5e7eb" font-size="14">
+    <text x="78" y="145">D1  (GPIO5)</text>
+    <text x="78" y="185">D2  (GPIO4)</text>
+    <text x="78" y="225">D5  (GPIO14)</text>
+    <text x="78" y="265">D6  (GPIO12)</text>
+    <text x="78" y="335">VIN (5V)</text>
+    <text x="78" y="380">GND</text>
+    <text x="78" y="425">D4  (GPIO2)</text>
+    <text x="78" y="475">3V3</text>
+  </g>
+  <text x="180" y="520" text-anchor="middle" fill="#9ca3af" font-size="11">D4 为启动脚：必须 10kΩ 上拉到 3V3</text>
+  <text x="180" y="540" text-anchor="middle" fill="#9ca3af" font-size="11">不要悬空或被拉低，否则无法启动</text>
+  <!-- 端子 -->
+  <g fill="#fbbf24" stroke="#111827" stroke-width="1">
+    <circle cx="300" cy="140" r="5"/><circle cx="300" cy="180" r="5"/>
+    <circle cx="300" cy="220" r="5"/><circle cx="300" cy="260" r="5"/>
+    <circle cx="300" cy="330" r="5"/><circle cx="300" cy="375" r="5"/>
+    <circle cx="300" cy="420" r="5"/><circle cx="300" cy="470" r="5"/>
+  </g>
+
+  <!-- ================= 迷你 L298N ================= -->
+  <rect x="430" y="90" width="250" height="400" rx="10" fill="#064e3b" stroke="#022c22" stroke-width="2"/>
+  <text x="555" y="118" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="bold">迷你 L298N</text>
+  <g fill="#d1fae5" font-size="13">
+    <text x="448" y="145">IN1 右轮 PWM</text>
+    <text x="448" y="185">IN2 右轮方向</text>
+    <text x="448" y="225">IN3 左轮 PWM</text>
+    <text x="448" y="265">IN4 左轮方向</text>
+    <text x="448" y="400" fill="#a7f3d0" font-size="11">OUT1/OUT2 → 右电机</text>
+    <text x="448" y="420" fill="#a7f3d0" font-size="11">OUT3/OUT4 → 左电机</text>
+  </g>
+  <g fill="#ffffff" font-size="12" text-anchor="end">
+    <text x="666" y="155">OUT1</text>
+    <text x="666" y="195">OUT2</text>
+    <text x="666" y="245">OUT3</text>
+    <text x="666" y="285">OUT4</text>
+  </g>
+  <g fill="#fbbf24" font-size="12" text-anchor="middle" font-weight="bold">
+    <text x="500" y="481">12V</text>
+    <text x="600" y="481">GND</text>
+  </g>
+  <!-- 左侧输入端子 -->
+  <g fill="#fbbf24" stroke="#022c22" stroke-width="1">
+    <circle cx="430" cy="140" r="5"/><circle cx="430" cy="180" r="5"/>
+    <circle cx="430" cy="220" r="5"/><circle cx="430" cy="260" r="5"/>
+  </g>
+  <text x="555" y="350" text-anchor="middle" font-size="11" fill="#a7f3d0">（本板无 5V 输出口）</text>
+  <!-- 右侧输出端子 -->
+  <g fill="#93c5fd" stroke="#022c22" stroke-width="1">
+    <circle cx="680" cy="150" r="5"/><circle cx="680" cy="190" r="5"/>
+    <circle cx="680" cy="240" r="5"/><circle cx="680" cy="280" r="5"/>
+  </g>
+  <!-- 底部电源端子 -->
+  <g fill="#fbbf24" stroke="#022c22" stroke-width="1">
+    <circle cx="500" cy="490" r="5"/><circle cx="600" cy="490" r="5"/>
+  </g>
+
+  <!-- ================= 电机 ================= -->
+  <rect x="800" y="120" width="230" height="90" rx="8" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="915" y="150" text-anchor="middle" font-size="15" font-weight="bold">右轮电机</text>
+  <text x="915" y="175" text-anchor="middle" font-size="12">接 L298N OUT1 / OUT2</text>
+  <text x="915" y="196" text-anchor="middle" font-size="11" fill="#6b7280">转向反了就交换这两根线</text>
+  <g fill="#93c5fd" stroke="#374151" stroke-width="1">
+    <circle cx="800" cy="150" r="5"/><circle cx="800" cy="190" r="5"/>
+  </g>
+
+  <rect x="800" y="230" width="230" height="90" rx="8" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="915" y="260" text-anchor="middle" font-size="15" font-weight="bold">左轮电机</text>
+  <text x="915" y="285" text-anchor="middle" font-size="12">接 L298N OUT3 / OUT4</text>
+  <text x="915" y="306" text-anchor="middle" font-size="11" fill="#6b7280">转向反了就交换这两根线</text>
+  <g fill="#93c5fd" stroke="#374151" stroke-width="1">
+    <circle cx="800" cy="240" r="5"/><circle cx="800" cy="280" r="5"/>
+  </g>
+
+  <!-- ================= 舵机 ================= -->
+  <rect x="800" y="440" width="230" height="230" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="915" y="468" text-anchor="middle" font-size="15" font-weight="bold">头部云台舵机</text>
+  <text x="815" y="508" font-size="12" fill="#92400e">信号（橙/黄）← D4（经 10k 上拉）</text>
+  <text x="815" y="568" font-size="12" fill="#92400e">VCC → 独立 5V 电源（不要接 3V3）</text>
+  <rect x="815" y="582" width="112" height="34" rx="4" fill="#fee2e2" stroke="#b91c1c"/>
+  <text x="871" y="596" text-anchor="middle" font-size="11" fill="#7f1d1d">独立 5V 电源</text>
+  <text x="871" y="610" text-anchor="middle" font-size="10" fill="#7f1d1d">或降压模块 5V</text>
+  <text x="940" y="600" font-size="11" fill="#7f1d1d">→ 舵机 VCC</text>
+  <text x="815" y="642" font-size="12" fill="#92400e">GND（共地）</text>
+  <g fill="#fbbf24" stroke="#92400e" stroke-width="1">
+    <circle cx="800" cy="500" r="5"/>
+  </g>
+  <!-- 舵机 GND 接地符号 -->
+  <g stroke="#111827" stroke-width="2" fill="none">
+    <path d="M800 632 H770"/>
+    <path d="M778 632 V644 M770 644 H786 M774 650 H782 M777 656 H779"/>
+  </g>
+
+  <!-- ================= 电池 ================= -->
+  <rect x="430" y="670" width="250" height="100" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="500" y="662" text-anchor="middle" font-size="12" font-weight="bold" fill="#b91c1c">+</text>
+  <text x="600" y="662" text-anchor="middle" font-size="14" font-weight="bold" fill="#111827">−</text>
+  <text x="555" y="698" text-anchor="middle" font-size="15" font-weight="bold">电池 7.4V ~ 12V</text>
+  <text x="555" y="722" text-anchor="middle" font-size="12">正极（红）→ L298N 12V</text>
+  <text x="555" y="742" text-anchor="middle" font-size="12">负极（黑）→ L298N GND</text>
+  <text x="555" y="760" text-anchor="middle" font-size="11" fill="#7f1d1d">负极还要和 NodeMCU / 舵机 GND 连在一起</text>
+  <g fill="#fbbf24" stroke="#7f1d1d" stroke-width="1">
+    <circle cx="500" cy="670" r="5"/><circle cx="600" cy="670" r="5"/>
+  </g>
+
+  <!-- ================= 连线 ================= -->
+  <!-- 4 条 IN 信号线 -->
+  <g stroke="#2563eb" stroke-width="3" fill="none">
+    <path d="M300 140 H430"/>
+    <path d="M300 180 H430"/>
+    <path d="M300 220 H430"/>
+    <path d="M300 260 H430"/>
+  </g>
+  <!-- VIN：独立 5V 供电（迷你 L298N 没有 5V 输出口） -->
+  <g stroke="#dc2626" stroke-width="3" fill="none">
+    <path d="M300 330 H345"/>
+  </g>
+  <circle cx="345" cy="330" r="4" fill="#dc2626"/>
+  <text x="368" y="298" text-anchor="middle" font-size="11" fill="#dc2626">VIN ← 独立 5V</text>
+  <text x="368" y="313" text-anchor="middle" font-size="10" fill="#dc2626">USB 或降压模块</text>
+
+  <!-- 上拉电阻：3V3 → 10kΩ → D4 信号线 -->
+  <g stroke="#d97706" stroke-width="3" fill="none">
+    <path d="M300 470 H320"/>
+    <path d="M360 470 H362"/>
+  </g>
+  <rect x="320" y="458" width="40" height="24" rx="2" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
+  <text x="340" y="474" text-anchor="middle" font-size="10" font-weight="bold" fill="#92400e">10kΩ</text>
+
+  <!-- D4 → 舵机信号（绕开 L298N：走下方 y=600） -->
+  <g stroke="#d97706" stroke-width="3" fill="none">
+    <path d="M300 420 H360"/>
+    <path d="M360 420 V470"/>
+    <path d="M360 470 V600"/>
+    <path d="M360 600 H760"/>
+    <path d="M760 600 V500"/>
+    <path d="M760 500 H800"/>
+  </g>
+  <text x="370" y="590" font-size="11" fill="#92400e">D4 → 舵机信号</text>
+
+  <!-- 电机输出线 -->
+  <g stroke="#6b7280" stroke-width="3" fill="none">
+    <path d="M680 150 H800"/>
+    <path d="M680 190 H800"/>
+    <path d="M680 240 H800"/>
+    <path d="M680 280 H800"/>
+  </g>
+
+  <!-- 电源线 -->
+  <g stroke="#dc2626" stroke-width="3" fill="none">
+    <path d="M500 490 V670"/>
+  </g>
+  <g stroke="#111827" stroke-width="3" fill="none">
+    <path d="M600 490 V670"/>
+  </g>
+
+  <!-- NodeMCU GND 接地符号 -->
+  <g stroke="#111827" stroke-width="2" fill="none">
+    <path d="M300 375 H340"/>
+    <path d="M346 375 V387 M338 387 H354 M342 393 H350 M345 399 H347"/>
+  </g>
+  <text x="356" y="372" font-size="11" fill="#111827">GND（共地）</text>
+
+  <!-- ================= 图例 ================= -->
+  <rect x="60" y="790" width="980" height="52" rx="6" fill="#f9fafb" stroke="#d1d5db"/>
+  <g font-size="12" fill="#111827">
+    <line x1="80" y1="812" x2="110" y2="812" stroke="#2563eb" stroke-width="3"/>
+    <text x="116" y="816">IN1~IN4 信号（PWM/方向）</text>
+    <line x1="315" y1="812" x2="345" y2="812" stroke="#dc2626" stroke-width="3"/>
+    <text x="351" y="816">5V 供电（USB 或降压模块 → VIN）</text>
+    <line x1="600" y1="812" x2="630" y2="812" stroke="#111827" stroke-width="3"/>
+    <text x="636" y="816">GND（所有 GND 共地）</text>
+    <line x1="800" y1="812" x2="830" y2="812" stroke="#d97706" stroke-width="3"/>
+    <text x="836" y="816">舵机信号 D4</text>
+    <text x="80" y="834" font-size="11" fill="#4b5563">接法：D1→IN1 · D2→IN2 · D5→IN3 · D6→IN4 · D4→舵机信号（10k 上拉到 3V3）· 电池+→12V · 电池−→GND（共地）· NodeMCU 用 USB 或独立 5V 降压模块接 VIN</text>
+  </g>
+</svg>

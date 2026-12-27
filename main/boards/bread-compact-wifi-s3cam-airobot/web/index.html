@@ -1055,6 +1055,15 @@
 
     <!-- 机器人控制 -->
     <div class="panel" id="panel-uno">
+      <!-- 底座切换：同一时刻只启用一个底座（UNO 串口 / ESP-NOW 小车节点 5） -->
+      <div class="row" style="align-items:center;margin-bottom:8px">
+        <span style="font-size:13px;color:#6b7280;min-width:60px">🦿 底座</span>
+        <select id="baseSel" onchange="onBaseChange(this)" style="flex:1;height:36px">
+          <option value="uno">Arduino UNO 底座（麦轮）</option>
+          <option value="car">ESP-NOW 小车底座（两路电机 + 云台）</option>
+        </select>
+      </div>
+      <div id="unoBaseHint" style="font-size:12.5px;color:#6b7280;margin:0 0 8px"></div>
       <!-- <h3>🎮 机器人控制</h3> -->
       <!-- <div class="hint">拖动摇杆控制麦克纳姆轮机器人：前后左右及斜向均为平移（左右=横向挪移），推得越远速度越快，松手回中即停止；原地转圈请用下方「左转/右转」按钮。</div> -->
       <!-- 实时视频：勾选才启用（设备端会把相机切到 JPEG 模式并启 /stream 服务），
@@ -2717,6 +2726,10 @@
     let unoDiagRunning = false;
     async function runUnoDiagnostic(angle) {
       if (unoDiagRunning) return;
+      if (curBase !== 'uno') {
+        document.getElementById('unoDiagResult').textContent = '当前底座为 ESP-NOW 小车，检测/测试仅 Arduino UNO 底座可用。';
+        return;
+      }
       const out = document.getElementById('unoDiagResult');
       const buttons = [document.getElementById('unoDiagPing'), document.getElementById('unoDiagServo')];
       unoDiagRunning = true;
@@ -2813,10 +2826,20 @@
       let idx = Math.round((ang + 90) / 45) % 8;   // -90°(上)=forward
       if (idx < 0) idx += 8;
       const dir = JOY_SECTORS[idx];
+      // 两路电机小车只支持 4 方向：斜向/平移归并到最近的轴向（否则会发不支持的 cmd）
+      let drvDir = dir;
+      if (curBase === 'car') {
+        if (dir === 'leftup') drvDir = Math.abs(dx) > Math.abs(dy) ? 'left' : 'forward';
+        else if (dir === 'rightup') drvDir = Math.abs(dx) > Math.abs(dy) ? 'right' : 'forward';
+        else if (dir === 'leftdown') drvDir = Math.abs(dx) > Math.abs(dy) ? 'left' : 'back';
+        else if (dir === 'rightdown') drvDir = Math.abs(dx) > Math.abs(dy) ? 'right' : 'back';
+        else if (dir === 'leftmove') drvDir = 'left';
+        else if (dir === 'rightmove') drvDir = 'right';
+      }
       const norm = Math.min(1, mag);
       const speed = Math.round(70 + Math.pow(norm, 1.4) * (255 - 70));   // 半径越大越快, 低速区更精细
-      unoSetDrive(dir, speed);
-      document.getElementById('joyLabel').textContent = JOY_NAMES[dir] || dir;
+      unoSetDrive(drvDir, speed);
+      document.getElementById('joyLabel').textContent = JOY_NAMES[drvDir] || drvDir;
       document.getElementById('joySpeed').textContent = '速度 ' + speed;
     }
     (function () {
@@ -2890,8 +2913,64 @@
     // 但舵机角度必须保留——Arduino 侧 SELECT/START 微调、AI 指令改角度都靠它同步到滑块。
     function renderUnoStatus(j) {
       if (j && j.servo != null) setServoDeg(j.servo, false);
+      if (j && j.base && typeof curBase !== 'undefined' && j.base !== curBase) {
+        curBase = j.base;
+        const sel = document.getElementById('baseSel');
+        if (sel) sel.value = curBase;
+        baseApplyUI();
+      }
+      if (typeof curBase !== 'undefined' && curBase === 'car') {
+        const hint = document.getElementById('unoBaseHint');
+        if (hint) {
+          hint.textContent = (j && j.online === false)
+            ? 'ESP-NOW 小车底座：离线（检查供电/主控信道）'
+            : 'ESP-NOW 小车底座：在线';
+        }
+      }
     }
     function updateUnoStatus(j) { renderUnoStatus(j); }   // WS 主动推送调用
+
+    // ===== 底座切换（Arduino UNO 串口 / ESP-NOW 小车节点 5）=====
+    let curBase = 'uno';
+    function baseApplyUI() {
+      const isCar = curBase === 'car';
+      const ping = document.getElementById('unoDiagPing');
+      const srv = document.getElementById('unoDiagServo');
+      if (isCar) {
+        if (ping) ping.disabled = true;
+        if (srv) srv.disabled = true;
+      } else {
+        if (ping) ping.disabled = false;
+        if (srv) srv.disabled = false;
+      }
+      const hint = document.getElementById('unoBaseHint');
+      if (hint) {
+        hint.textContent = isCar ? 'ESP-NOW 小车底座：连接中…' : '';
+      }
+    }
+    function loadBase() {
+      wsSend({ action: 'base_get' }).then(j => {
+        if (!j || !j.base) return;
+        curBase = j.base;
+        const sel = document.getElementById('baseSel');
+        if (sel) sel.value = curBase;
+        baseApplyUI();
+      }).catch(() => { });
+    }
+    function onBaseChange(el) {
+      const want = el.value;
+      unoStop();
+      wsSend({ action: 'base_set', base: want }).then(j => {
+        if (!j.ok) throw new Error(j.error || j.msg || '切换失败');
+        curBase = j.base || want;
+        el.value = curBase;
+        baseApplyUI();
+        wsSend({ action: 'uno_status' }).then(updateUnoStatus).catch(() => { });
+      }).catch(e => {
+        el.value = curBase;
+        logWs('底座切换失败：' + e.message);
+      });
+    }
     // ===== 头部舵机控制 BEGIN(host 测试按此标记提取, 改动时请保留标记) =====
     // 滑块粗调 + 「− / +」微调(每次 SERVO_STEP 度), 两者共用同一角度状态。
     const SERVO_STEP = 5;         // 「− / +」每次步进角度
@@ -2968,6 +3047,7 @@
     // ===== 头部舵机控制 END =====
     function startUnoPolling() {
       loadServoHome();
+      loadBase();
       // 下位机状态由 WS 主动推送(见 renderUnoStatus)，这里只需取一次舵机回正值
     }
     function stopUnoPolling() {

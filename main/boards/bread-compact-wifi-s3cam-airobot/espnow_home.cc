@@ -580,6 +580,10 @@ void EspNowHome::UpsertState(DeviceEntry& dev, const char* key, const char* valu
                          (strncmp(p, key, key_len) == 0);
         if (is_target) {
             if (!replaced) {
+                // 替换的段不在首位时必须补分隔空格，否则会和前一段粘在一起
+                if (out_len > 0 && out_len < sizeof(out) - 1) {
+                    out[out_len++] = ' ';
+                }
                 size_t n = strlen(entry);
                 if (out_len + n > sizeof(out) - 1) {
                     n = sizeof(out) - 1 - out_len;
@@ -674,17 +678,6 @@ void EspNowHome::HandleRecv(const uint8_t* src_mac, const uint8_t* data, int len
     if (dev != nullptr) {
         dev->last_seen_ms = now;
         memcpy(dev->mac, src_mac, sizeof(dev->mac));
-        // 首次见到该节点时登记为单播 peer（含 LMK 加密），否则后续下行发不出去。
-        // 接收本身不要求 peer 已登记（节点侧正是靠这一点用 onNewPeer 发现主控）。
-        if (!esp_now_is_peer_exist(src_mac)) {
-            esp_now_peer_info_t peer = {};
-            memcpy(peer.peer_addr, src_mac, sizeof(peer.peer_addr));
-            peer.channel = 0;
-            peer.ifidx = WIFI_IF_STA;
-            peer.encrypt = true;
-            memcpy(peer.lmk, kLmk, sizeof(kLmk));
-            esp_now_add_peer(&peer);
-        }
     }
 
     // 只要收到该节点的**任何**上行，就说明它回到了主控信道：
@@ -705,6 +698,49 @@ void EspNowHome::HandleRecv(const uint8_t* src_mac, const uint8_t* data, int len
     }
     memcpy(body, data + i + 1, body_len);
     body[body_len] = '\0';
+
+    // 明文节点自声明（ESP8266 等不支持 ESP-NOW 加密的节点，无 PMK/LMK）：
+    // 首包（以及主控重启后每次收到 beacon 重报）`@n<id> plain` 必须先把该 MAC
+    // 登记为明文 peer；否则主控会按 encrypt=true+LMK 登记，节点解不开下行命令。
+    // 本分支不进 state、不去重、不回调业务。
+    if (strncmp(body, "plain", 5) == 0 && (body[5] == '\0' || body[5] == ' ')) {
+        if (dev != nullptr) {
+            dev->plain = true;
+            // 节点每次收到 beacon 都会重报 plain：已按明文登记过就直接忽略，
+            // 避免每秒 del/add peer 期间丢下行帧。只有首次或旧加密登记才重建。
+            if (!(dev->peer_registered && esp_now_is_peer_exist(src_mac))) {
+                if (esp_now_is_peer_exist(src_mac)) {
+                    esp_now_del_peer(src_mac);
+                    dev->peer_registered = false;
+                }
+                esp_now_peer_info_t peer = {};
+                memcpy(peer.peer_addr, src_mac, sizeof(peer.peer_addr));
+                peer.channel = 0;
+                peer.ifidx = WIFI_IF_STA;
+                peer.encrypt = false;
+                if (esp_now_add_peer(&peer) == ESP_OK) {
+                    dev->peer_registered = true;
+                }
+            }
+        }
+        return;
+    }
+
+    // 首次见到该节点时登记为单播 peer（默认含 LMK 加密；带 plain 自声明的节点用明文），
+    // 否则后续下行发不出去。接收本身不要求 peer 已登记。
+    if (dev != nullptr && !esp_now_is_peer_exist(src_mac)) {
+        esp_now_peer_info_t peer = {};
+        memcpy(peer.peer_addr, src_mac, sizeof(peer.peer_addr));
+        peer.channel = 0;
+        peer.ifidx = WIFI_IF_STA;
+        peer.encrypt = !dev->plain;
+        if (!dev->plain) {
+            memcpy(peer.lmk, kLmk, sizeof(kLmk));
+        }
+        if (esp_now_add_peer(&peer) == ESP_OK) {
+            dev->peer_registered = true;
+        }
+    }
 
     // 能力自描述：幂等覆盖，不去重（节点每次收到 beacon 都会重报）、不回调（无需业务动作）
     if (strncmp(body, "info ", 5) == 0) {

@@ -140,6 +140,32 @@
 - **密钥**：`kPmk`/`kLmk` 必须与节点固件一致（`espnow_home.cc` ↔ `EspNowNode.ino`，各 16 字节）。
   不一致的现象是**完全收不到任何包**（不是偶发失败），排查时优先核对这两处。
 
+### ESP8266 明文节点与小车底座（节点 5）
+
+ESP8266 的 ESP-NOW **不支持 PMK/LMK 加密**，只能明文。为此主控支持一种向后兼容的自声明：
+
+- 节点首包及每次收到 beacon 重报 `@n5 plain`；主控 `espnow_home.cc` 识别后把该 MAC 登记为
+  `encrypt=false` 对端（若曾被加密登记会先删后建），其余 ESP32 节点仍按加密登记，行为不变；
+- `plain` 报文不进 state、不去重、不回调业务；主控重启后靠节点 beacon 重报自愈；
+- `kMaxNodes` 从 4 扩到 **6**（节点 1~4 为现有居家节点，**5 = ESP-NOW 小车底座**）。
+
+小车固件在 [arduino/EspNowCar/](../arduino/EspNowCar/)（ESP8266 + L298N 两路电机 + 头部云台舵机）：
+能力 `drive`（forward/back/left/right/stop/speed/read）与 `servo`（set/home/home_set/read），
+协议（`@beacon` 锁信道、`info` 能力自描述、`do`/`ok#seq`、`evt hb 1` 心跳）与 ESP32 节点同构。
+
+**底座切换（同一时刻只启用一个底座）**：
+
+- web「机器人控制」页顶部「底座」下拉：`Arduino UNO 底座（麦轮）` / `ESP-NOW 小车底座`；
+  选择写入 NVS（`base/active`），断电保留；切换时先给旧底座发停车命令再切。
+- 现有 web 遥控与 AI `self.uno.*` 工具统一经板级 `SendBaseCommand()` 分发：UNO 走原串口队列；
+  小车把 `drive-forward-180` → `do drive forward 180`、`servo-90` → `do servo set 90`、
+  `drive-stop` → `do drive stop` 等翻译后经 ESP-NOW 下发节点 5。
+- 切到小车时 web 禁用 UNO 诊断按钮（检测 Arduino 连接 / 测试舵机角度）；摇杆、速度、停止、
+  舵机滑块、回正照常。特技 `self.uno.teji` / 巡线 `self.uno.line_follow` 在小车底座返回不支持。
+- `self.home.control` 对节点 5 在未启用小车底座时返回“未启用小车底座”提示，避免绕过启用项。
+- 小车安全：非 stop 驱动命令 1500ms 无新命令自动停车（web 4Hz 心跳保持；AI 命令带 duration）；
+  3000ms 未收到主控任何报文停车并回 hop；上电默认停。
+
 ### 接入一个新设备（5 步）
 
 **主控完全不用动**，只写节点固件：

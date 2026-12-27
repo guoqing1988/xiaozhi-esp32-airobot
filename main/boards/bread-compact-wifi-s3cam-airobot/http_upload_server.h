@@ -49,6 +49,8 @@ struct UnoWebApi {
     std::function<std::string(int value)> set_servo_home;   // 存 NVS + 下发回正角度, 返回说明
     std::function<std::string()> get_servo_home;            // 返回当前回正角度 JSON
     std::function<void(int count)> on_client_change;        // WS 连接数变化通知(可空)
+    std::function<std::string()> get_base;                   // 当前启用底座 JSON(uno/car)
+    std::function<std::string(const std::string&)> set_base; // 切换启用底座(base=uno|car)
 };
 
 // 注入机器人控制回调；之后 /uno REST 接口（GET status / POST drive/stop/speed）即可控制下位机。

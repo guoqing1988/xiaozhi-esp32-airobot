@@ -915,6 +915,19 @@ static std::string WsHandleMessage(const char* body) {
                                         : std::string("{\"ok\":false,\"error\":\"unavailable\"}");
     } else if (strcmp(action, "uno_servo_home_get") == 0) {
         resp = s_uno_api.get_servo_home ? s_uno_api.get_servo_home() : std::string("{\"value\":82}");
+    } else if (strcmp(action, "base_get") == 0) {
+        resp = s_uno_api.get_base ? s_uno_api.get_base()
+                                  : std::string("{\"ok\":false,\"error\":\"unavailable\"}");
+    } else if (strcmp(action, "base_set") == 0) {
+        cJSON* c_base = cJSON_GetObjectItem(root, "base");
+        const char* base = (c_base && c_base->valuestring) ? c_base->valuestring : "";
+        if (strcmp(base, "uno") != 0 && strcmp(base, "car") != 0) {
+            resp = "{\"ok\":false,\"error\":\"invalid base\"}";
+        } else if (s_uno_api.set_base) {
+            resp = s_uno_api.set_base(base);
+        } else {
+            resp = "{\"ok\":false,\"error\":\"unavailable\"}";
+        }
     } else if (strcmp(action, "music_list") == 0) {
         cJSON* c_dir = cJSON_GetObjectItem(root, "dir");
         resp = MusicListJson((c_dir && IsAnnounceDir(c_dir->valuestring)) ? ANNOUNCE_DIR : MUSIC_DIR);

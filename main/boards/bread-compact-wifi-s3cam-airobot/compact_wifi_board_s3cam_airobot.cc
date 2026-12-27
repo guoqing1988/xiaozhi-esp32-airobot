@@ -11,6 +11,7 @@
 #include "uno_line_parser.h"
 #include "uno_tx_queue.h"
 #include "espnow_home.h"
+#include "base_router.h"
 #include "dingtalk_notifier.h"
 #include "mcp_server.h"
 #include "lamp_controller.h"
@@ -181,6 +182,9 @@ private:
     // ---- ESP-NOW 居家节点（数据驱动：设备自描述能力，见 espnow_home.h）----
     // 主控不保存任何具体传感器字段/阈值：名字、能力、状态一律由节点上报后存进注册表。
     std::unique_ptr<EspNowHome> espnow_home_;
+
+    // ---- 当前启用底座：同一时刻只控制一个底座（NVS: base/active，见 base_router.h）----
+    BaseRouter base_;
     // ESP-NOW 必须等 WiFi 起来后再初始化（esp_now_init 在 WiFi 未初始化时空指针崩溃），
     // 而构造函数阶段 WiFi 还没起 → 用每秒轮询等到就绪（与 http_upload_server.cc 同一做法）
     esp_timer_handle_t espnow_wait_timer_ = nullptr;
@@ -1081,6 +1085,17 @@ private:
         return std::string("指令已提交，无需等待、查询或再次调用: ") + command_str;
     }
 
+    int GetServoHomeValue() const { return BaseRouter::ServoHome(); }
+
+    // 统一发送入口：按当前启用底座分发（UNO 走串口队列；小车翻译为 ESP-NOW do 指令）。
+    std::string SendBaseCommand(const std::string& cmd, bool debounce = true) {
+        return base_.Send(cmd, debounce);
+    }
+
+    bool SetActiveBase(BaseKind kind) { return base_.SetActive(kind); }
+
+    std::string BaseJson() { return base_.Json(); }
+
     std::string StartUnoDiagnostic(int angle) {
         if (uno_status_task_ == nullptr) return "{\"ok\":false,\"error\":\"receiver unavailable\"}";
         if (angle < -1 || angle > 180) return "{\"ok\":false,\"error\":\"invalid angle\"}";
@@ -1131,7 +1146,7 @@ private:
                std::to_string(elapsed / 1000) + "}";
     }
 
-    // 设置头部舵机回正角度: 存 NVS + 下发给下位机, 返回统一 JSON(web /uno 调用)。
+    // 设置头部舵机回正角度: 存 NVS + 下发给当前底座, 返回统一 JSON(web /uno 调用)。
     // 说明: 响应须与其它 uno 接口一致(JSON 对象), 否则前端 JSON.parse(裸文本) 抛异常,
     // 导致回执匹配(id 注入)与响应处理全部失效(此前返回"指令已发送: ..."裸字符串)。
     std::string SetServoHome(int value) {
@@ -1140,7 +1155,7 @@ private:
         Settings settings("servo", true);
         settings.SetInt("home", value);
         std::string cmd = "servo-home-set " + std::to_string(value);
-        std::string msg = SendUartMessage(cmd.c_str(), false);
+        std::string msg = SendBaseCommand(cmd, false);
         if (msg.find("失败") != std::string::npos) {
             return std::string("{\"ok\":false,\"error\":\"") + msg + "\"}";
         }
@@ -1149,26 +1164,23 @@ private:
 
     // 读取已保存的头部回正角度(默认 82), 返回 JSON(web /uno 调用)。
     std::string GetServoHome() {
-        Settings settings("servo", false);
-        int v = settings.GetInt("home", 82);
-        if (v < 0) v = 0;
-        if (v > 180) v = 180;
-        return std::string("{\"value\":") + std::to_string(v) + "}";
+        return std::string("{\"value\":") + std::to_string(GetServoHomeValue()) + "}";
     }
 
-    // 开机应用: 把 NVS 保存的回正角度下发给下位机(断电重启仍保持用户设置)。
+    // 开机应用: 把 NVS 保存的回正角度下发给当前底座(断电重启仍保持用户设置)。
     void ApplyServoHome() {
-        Settings settings("servo", false);
-        int v = settings.GetInt("home", 82);
-        if (v < 0) v = 0;
-        if (v > 180) v = 180;
+        int v = GetServoHomeValue();
         std::string cmd = "servo-home-set " + std::to_string(v);
-        SendUartMessage(cmd.c_str(), false);
+        SendBaseCommand(cmd, false);
         ESP_LOGI(TAG, "Servo home applied: %d", v);
     }
 
-    // 汇总下位机状态为 JSON(mode/action/speed/servo), 供 web /uno 接口读取下位机状态。
+    // 汇总下位机状态为 JSON(mode/action/speed/servo, 供 web /uno 接口读取下位机状态)。
+    // 按当前启用底座分派：UNO 读串口回执状态；car 读 ESP-NOW 节点 5 的状态缓存。
     std::string UnoStatusJson() {
+        if (base_.Active() == BaseKind::kCar) {
+            return base_.CarStatusJson();
+        }
         std::string mode, action;
         {
             std::lock_guard<std::mutex> lock(uno_status_mutex_);
@@ -1182,6 +1194,7 @@ private:
         int speed = uno_speed_.load();
         int servo = uno_servo_.load();
         auto root = cJSON_CreateObject();
+        cJSON_AddStringToObject(root, "base", "uno");
         cJSON_AddStringToObject(root, "mode", mode.c_str());
         cJSON_AddStringToObject(root, "action", action.c_str());
         if (speed >= 0) cJSON_AddNumberToObject(root, "speed", speed);
@@ -1196,6 +1209,10 @@ private:
     }
 
     void InitializeUnoTools() {
+        base_.Bind([this](const std::string& cmd, bool debounce) { return SendUartMessage(cmd.c_str(), debounce); },
+                   [this]() { return espnow_home_.get(); },
+                   [this]() { WebNotifyUnoStatus(); });
+        base_.Load();
         auto& mcp_server = McpServer::GetInstance();
 
         mcp_server.AddTool(
@@ -1206,6 +1223,23 @@ private:
             [this](const PropertyList& properties) -> ReturnValue {
                 int action_type = properties["action"].value<int>();
                 int steps = properties["steps"].value<int>();
+                if (base_.Active() == BaseKind::kCar) {
+                    // ESP-NOW 小车底座：仅支持 stop/forward/back/left/right（0~4）；
+                    // steps → duration_ms 定时自动停；无 duration 的心跳驱动由 web 发送。
+                    if (action_type < 0 || action_type > 4) {
+                        return std::string("当前底座(ESP-NOW 小车)不支持平移/斜移动作(仅 0-4)");
+                    }
+                    if (action_type == 0) {
+                        return SendBaseCommand("drive-stop", false);
+                    }
+                    static const char* kCarActions[] = {"stop", "forward", "back", "left", "right"};
+                    int speed = uno_speed_.load();
+                    if (speed < 70 || speed > 255) speed = 200;
+                    int duration_ms = steps * 100;
+                    if (duration_ms < 100) duration_ms = 100;
+                    if (duration_ms > 10000) duration_ms = 10000;
+                    return base_.SendCarDrive(kCarActions[action_type], speed, duration_ms);
+                }
                 const char* action_str = nullptr;
                 switch (action_type) {
                     case 0: action_str = "stop"; break;
@@ -1248,7 +1282,7 @@ private:
                 int degree = properties["degree"].value<int>();
                 char cmd[16];
                 snprintf(cmd, sizeof(cmd), "servo-%d", degree);
-                return SendUartMessage(cmd);
+                return SendBaseCommand(cmd);
             });
 
         mcp_server.AddTool(
@@ -1256,6 +1290,9 @@ private:
             "执行特技，提交后无需等待、查询或重复调用，请继续处理用户请求。action: 1摇头 2闪电走位 3转圈 4蛇形走位 5调头 6开灯 7关灯",
             PropertyList({Property("action", kPropertyTypeInteger, 1)}),
             [this](const PropertyList& properties) -> ReturnValue {
+                if (base_.Active() == BaseKind::kCar) {
+                    return std::string("当前底座(ESP-NOW 小车)不支持特技动作");
+                }
                 int action = properties["action"].value<int>();
                 const char* action_str = nullptr;
                 switch (action) {
@@ -1281,7 +1318,7 @@ private:
                 int speed = properties["speed"].value<int>();
                 char cmd[16];
                 snprintf(cmd, sizeof(cmd), "speed-%d", speed);
-                return SendUartMessage(cmd);
+                return SendBaseCommand(cmd);
             });
 
         mcp_server.AddTool(
@@ -1290,6 +1327,9 @@ private:
             "调用一次即开始/停止，不要重复调用；巡线结束(丢线超时/超时上限)会自动停止。",
             PropertyList({Property("action", kPropertyTypeInteger, 1)}),
             [this](const PropertyList& properties) -> ReturnValue {
+                if (base_.Active() == BaseKind::kCar) {
+                    return std::string("当前底座(ESP-NOW 小车)不支持巡线模式");
+                }
                 int action = properties["action"].value<int>();
                 return SendUartMessage(action == 1 ? "line-start" : "line-stop");
             });
@@ -1300,7 +1340,18 @@ private:
                 // drive-* 是 web 遥感保活心跳(必须持续发送, Arduino 1500ms 无心跳会自动停),
                 // 故绕过 1 秒防抖; 其它点命令(speed-*/servo-* 等)幂等, 短时相同不重复下发。
                 bool is_drive_pulse = (cmd.rfind("drive-", 0) == 0);
-                return SendUartMessage(cmd.c_str(), !is_drive_pulse);
+                if (base_.Active() == BaseKind::kCar) {
+                    // web 回调在 httpd 任务；ESP-NOW 传输层（pending_/重传定时器）不是线程安全的，
+                    // 切回主任务再发（与 AI 工具/底座切换同一上下文），4Hz 心跳延迟可忽略。
+                    if (!espnow_home_ || !espnow_home_->HasNode(BaseRouter::kCarNodeId)) {
+                        return std::string("指令发送失败，ESP-NOW 小车节点未登记: ") + cmd;
+                    }
+                    Application::GetInstance().Schedule([this, cmd, is_drive_pulse]() {
+                        base_.Send(cmd, !is_drive_pulse);
+                    });
+                    return std::string("指令已提交，无需等待、查询或再次调用: ") + cmd;
+                }
+                return SendBaseCommand(cmd, !is_drive_pulse);
             },
             .get_status = [this]() { return UnoStatusJson(); },
             .start_diagnostic = [this](int angle) { return StartUnoDiagnostic(angle); },
@@ -1319,6 +1370,20 @@ private:
                 // 连接建立后立即提升; 断开后主动降回省电(否则会一直停在性能模式)
                 SetPowerSaveLevel(web_control_active_ ? PowerSaveLevel::PERFORMANCE
                                                       : PowerSaveLevel::LOW_POWER);
+            },
+            .get_base = [this]() { return BaseJson(); },
+            .set_base = [this](const std::string& b) {
+                BaseKind kind;
+                if (b == "uno") {
+                    kind = BaseKind::kUno;
+                } else if (b == "car") {
+                    kind = BaseKind::kCar;
+                } else {
+                    return std::string("{\"ok\":false,\"error\":\"invalid base\"}");
+                }
+                // WS 回调在 httpd 任务：切回主任务执行发送/NVS/状态推送
+                Application::GetInstance().Schedule([this, kind]() { SetActiveBase(kind); });
+                return std::string("{\"ok\":true,\"base\":\"") + b + "\"}";
             },
         });
         // 网页实时视频流：勾选才切 JPEG + 起 /stream，取消就切回 RGB565（拍照与 LCD 预览恢复）
@@ -1758,6 +1823,10 @@ private:
                                        ev.c_str(), EventValue(node_id, arg.c_str()));
             }
         }
+        // 小车底座的 evt（drive/servo）状态上报：推送 web 状态（已在主任务上下文）
+        if (node_id == BaseRouter::kCarNodeId && base_.Active() == BaseKind::kCar) {
+            WebNotifyUnoStatus();
+        }
     }
 
     // 取该节点该事件的当前数值（钉钉模板 {value}）：状态缓存里同名 key 就是它的值
@@ -1901,6 +1970,10 @@ private:
                 };
                 if (cap.empty() || action.empty()) {
                     return with_list("缺少能力名或动作名");
+                }
+                if (id == BaseRouter::kCarNodeId && base_.Active() != BaseKind::kCar) {
+                    return with_list(
+                        "当前未启用小车底座，请先在网页机器人控制页切换到底座：ESP-NOW 小车");
                 }
                 if (!espnow_home_ || !espnow_home_->HasNode(id)) {
                     return with_list("节点 " + std::to_string(id) + " 从未上线");

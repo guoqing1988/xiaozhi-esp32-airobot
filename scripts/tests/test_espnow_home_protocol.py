@@ -42,15 +42,15 @@ PLAYER_CC = os.path.join(BOARD_DIR, "local_music_player.cc")
 WEB_INDEX = os.path.join(BOARD_DIR, "web", "index.html")
 UPLOAD_CC = os.path.join(BOARD_DIR, "http_upload_server.cc")
 
-MAX_NODES = 4               # 与 EspNowHome::kMaxNodes 一致
+MAX_NODES = 6               # 与 EspNowHome::kMaxNodes 一致（节点 5 = ESP-NOW 小车底座）
 MAX_CAPS = 4                # 与 EspNowHome::kMaxCaps 一致（我的家有 4 个能力）
 NAME_LEN = 20
 CAP_NAME_LEN = 14
 CAP_SPEC_LEN = 48
 STATE_LEN = 96
 DEDUP_WINDOW_MS = 1000      # 与 EspNowHome::kDedupWindowMs 一致
-MOTION_TRIGGER_CM = 30      # 超声波触发阈值（节点侧）
-MOTION_RELEASE_CM = 40      # 超声波复位阈值（迟滞）
+MOTION_TRIGGER_CM = 10      # 超声波触发阈值（节点侧，见提交 0db74dd）
+MOTION_RELEASE_CM = 15      # 超声波复位阈值（迟滞）
 EVENT_RESEND = 3            # 上行事件连发次数
 
 # 与 EspNowHome 的下行可靠性参数一致（espnow_home.h）
@@ -318,11 +318,12 @@ class TestParseEnvelope(unittest.TestCase):
                          (1, "info 客厅灯 light(x):on(0|1)"))
 
     def test_max_node_ok(self):
-        self.assertEqual(parse_node_packet(b"@n4 evt beam 1"), (4, "evt beam 1"))
+        self.assertEqual(parse_node_packet(b"@n%d evt beam 1" % MAX_NODES),
+                         (MAX_NODES, "evt beam 1"))
 
     def test_reject_beyond_max_node(self):
         # 节点表只有 kMaxNodes 项，超出的必须被拒（否则会写坏节点表语义）
-        self.assertIsNone(parse_node_packet(b"@n5 evt beam 1"))
+        self.assertIsNone(parse_node_packet(b"@n%d evt beam 1" % (MAX_NODES + 1)))
         self.assertIsNone(parse_node_packet(b"@n12 evt beam 1"))
 
     def test_reject_bad(self):
@@ -491,20 +492,20 @@ class TestDeviceTable(unittest.TestCase):
 class TestMotionHysteresis(unittest.TestCase):
     def test_trigger_once_then_hold(self):
         st = make_motion_hysteresis()
-        self.assertTrue(motion_update(st, 25))
+        self.assertTrue(motion_update(st, MOTION_TRIGGER_CM - 5))
         # 仍在阈值内：不再重复触发（避免刷屏播报）
-        self.assertFalse(motion_update(st, 20))
-        self.assertFalse(motion_update(st, 29))
+        self.assertFalse(motion_update(st, MOTION_TRIGGER_CM - 2))
+        self.assertFalse(motion_update(st, MOTION_TRIGGER_CM - 1))
 
     def test_no_trigger_between_thresholds(self):
         st = make_motion_hysteresis()
-        self.assertFalse(motion_update(st, 35))
+        self.assertFalse(motion_update(st, MOTION_TRIGGER_CM + 2))
 
     def test_release_then_retrigger(self):
         st = make_motion_hysteresis()
-        self.assertTrue(motion_update(st, 20))
-        self.assertFalse(motion_update(st, 45))   # 复位
-        self.assertTrue(motion_update(st, 20))    # 可再次触发
+        self.assertTrue(motion_update(st, MOTION_TRIGGER_CM - 3))
+        self.assertFalse(motion_update(st, MOTION_RELEASE_CM + 5))   # 复位
+        self.assertTrue(motion_update(st, MOTION_TRIGGER_CM - 3))    # 可再次触发
 
 
 class TestMotionAnnounce(unittest.TestCase):
@@ -1303,6 +1304,33 @@ class TestSourceContracts(unittest.TestCase):
         """温度阈值属于业务语义，必须在节点侧判定。"""
         self.assertRegex(self.ino, r"HOT_TRIGGER_C\s*28")
         self.assertRegex(self.ino, r"HOT_RELEASE_C\s*26")
+
+    def test_plain_node_registration(self):
+        """ESP8266 节点不支持 ESP-NOW 加密 → 首包 `@n5 plain` 必须按明文登记 peer。
+
+        顺序要求：先解析 plain 再登记，否则会先以 encrypt=true+LMK 登记，
+        ESP8266 解不开下行；且 plain 分支不得写入 state。
+        """
+        idx = self.cc.find('strncmp(body, "plain"')
+        self.assertGreater(idx, -1, "HandleRecv 缺少 plain 分支")
+        end = self.cc.find("return;", idx)
+        seg = self.cc[idx:end + 7]
+        self.assertIn("dev->plain = true", seg)
+        self.assertIn("encrypt = false", seg)
+        self.assertIn("return;", seg)
+        self.assertIn("peer.encrypt = !dev->plain", self.cc)
+        self.assertNotIn('UpsertState(*dev, "plain"', self.cc)
+        self.assertEqual(self.cc.find("peer.encrypt = true"), -1,
+                         "旧的无条件加密登记必须删除，改为按 dev->plain 决定")
+        # 节点每次收到 beacon 都重报 plain：已明文登记过不得每秒 del/add peer（会丢下行帧）
+        self.assertIn("dev->peer_registered && esp_now_is_peer_exist(src_mac)", seg)
+        self.assertIn("esp_now_add_peer(&peer) == ESP_OK", self.cc)
+
+    def test_plain_branch_precedes_info_and_state(self):
+        idx_plain = self.cc.find('strncmp(body, "plain"')
+        idx_info = self.cc.find('strncmp(body, "info "')
+        self.assertGreater(idx_plain, -1)
+        self.assertLess(idx_plain, idx_info, "plain 分支必须在 info 之前处理")
 
     def test_no_hardcoded_announce_filename_in_board(self):
         """播报文件名不得在主控里做映射：say <名字> → <名字>.mp3。"""

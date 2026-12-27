@@ -59,7 +59,7 @@ public:
     // 任何一次 std::string 构造都可能在堆碎片化时失败并触发 abort 重启）。
     using LinkCallback = std::function<void(const char* what, const char* detail)>;
 
-    static constexpr int kMaxNodes = 4;
+    static constexpr int kMaxNodes = 6;
     static constexpr int kMaxCaps = 4;               // 每节点能力上限（我的家有 4 个；超出的静默忽略）
     static constexpr int kNameLen = 20;              // 设备名缓冲（UTF-8，中文约 6 字）
     static constexpr int kCapNameLen = 14;
@@ -139,6 +139,8 @@ private:
         char state[kStateLen] = {0};    // 通用 key=value 缓存（light=... / dist=... / err=...）
         int64_t last_seen_ms = 0;
         bool info_seen = false;         // 是否已收到能力描述（决定 devices 里能否给出能力）
+        bool plain = false;             // ESP8266 等不支持 ESP-NOW 加密的节点：明文对端
+        bool peer_registered = false;   // 是否已登记单播 peer（明文/加密）
     };
 
     struct DedupEntry {
