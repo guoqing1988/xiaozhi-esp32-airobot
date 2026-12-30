@@ -43,11 +43,18 @@ CAR_TRANSLATIONS = {
     "servo-90": "do servo set 90",
     "servo-home": "do servo home",
     "servo-home-set 90": "do servo home_set 90",
+    "tj-yaotou": "do stunt yaotou",
+    "tj-shandian": "do stunt shandian",
+    "tj-zhuanquan": "do stunt zhuanquan",
+    "tj-sxzw": "do stunt sxzw",
+    "tj-diaotou": "do stunt diaotou",
+    "tj-ledon": "do light on",
+    "tj-ledoff": "do light off",
 }
 
 UNSUPPORTED = (
     "go-forward-10",
-    "tj-yaotou",
+    "tj-unknown",
     "line-start",
     "diag 1 ping",
     "w2",
@@ -60,12 +67,10 @@ class TestCarTranslationTable(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.board = read(BOARD_CC) + "\n" + read(ROUTER_CC) + "\n" + read(ROUTER_H)
+        cls.espnow = read(ESPNOW_CC)
 
     def test_translation_table_documented_in_source(self):
         """翻译表必须真的在板级实现里（逐条源码断言，避免只改测试不改实现）。"""
-        for cmd, body in CAR_TRANSLATIONS.items():
-            # 每个方向/动作分支都应在源码中出现
-            pass
         # 方向映射：drive-<dir>-<spd> → do drive <dir> <spd>
         for direction in ("forward", "back", "left", "right"):
             self.assertIn('"%s"' % direction, self.board)
@@ -73,19 +78,74 @@ class TestCarTranslationTable(unittest.TestCase):
             "TranslateCarCommand",
             "do drive ",
             "do servo ",
+            "do stunt ",
             "drive-stop",
             "servo-home-set",
         ):
             self.assertIn(needle, self.board, "缺少小车指令翻译片段：%s" % needle)
+        for act in ("yaotou", "shandian", "zhuanquan", "sxzw", "diaotou"):
+            self.assertIn('"%s"' % act, self.board, "小车特技翻译缺少 %s" % act)
+        for needle in ("do light on", "do light off", 'action_str = "ledon"', 'action_str = "ledoff"'):
+            self.assertIn(needle, self.board, "小车开关灯翻译缺少 %s" % needle)
 
     def test_unsupported_actions_are_rejected(self):
-        """特技/巡线/诊断/旧 UNO 指令不能翻译成小车命令。"""
+        """巡线/诊断/旧 UNO 指令不能翻译成小车命令；特技只放行 5 个电机/舵机动作。"""
         idx = self.board.find("TranslateCarCommand(const char*")
         self.assertGreater(idx, -1)
         end = self.board.find("\n}", idx)
         seg = self.board[idx:end]
-        for bad in ('go-', 'tj-', 'line-', 'diag'):
+        for bad in ('go-', 'line-', 'diag'):
             self.assertNotIn('"%s' % bad, seg, "翻译函数不得支持 %s 前缀" % bad)
+        self.assertIn('strncmp(cmd, "tj-", 3)', seg)
+        # 开关灯（单针脚灯）：映射到 light 能力而不是未知动作
+        self.assertIn('"ledon"', seg)
+        self.assertIn('"ledoff"', seg)
+
+    def test_servo_home_sync_and_online_replay(self):
+        """回正值存 NVS 后：car 下发要回主任务（httpd 任务不能碰 ESP-NOW）；
+        节点上线（online 事件）补发 NVS 值，避免车端 EEPROM 一直是旧值。"""
+        idx = self.board.find("std::string SetServoHome")
+        self.assertGreater(idx, -1)
+        seg = self.board[idx:idx + 1400]
+        self.assertIn('Settings settings("servo", true)', seg)
+        self.assertIn('settings.SetInt("home", value)', seg)
+        self.assertIn("base_.Active() == BaseKind::kCar", seg)
+        self.assertIn("HasNode(BaseRouter::kCarNodeId)", seg)
+        self.assertIn("Schedule(", seg)
+        # 节点首次上线/离线重上：online 回调补发 NVS 回正角
+        idx = self.board.find("void OnHomeEvent(")
+        self.assertGreater(idx, -1)
+        seg = self.board[idx:idx + 3000]
+        self.assertIn('kind == "online"', seg)
+        self.assertIn("servo-home-set", seg)
+        # 传输层：info 报文在首次/离线重上时才能回调 online
+        self.assertIn('callback_(node_id, "online"', self.espnow)
+        self.assertIn("kOfflineMs", self.espnow)
+
+    def test_car_debounce_matches_uno_semantics(self):
+        """car 防抖：动作类 3s / 状态类 1s，命中续期并写网页日志（与 UNO 踩坑 15 一致）。"""
+        idx = self.board.find("std::string BaseRouter::Send")
+        self.assertGreater(idx, -1)
+        seg = self.board[idx:idx + 1800]
+        self.assertIn("if (debounce)", seg)
+        self.assertIn('cmd.rfind("tj-", 0) == 0', seg)
+        self.assertIn("3000000 : 1000000", seg)
+        self.assertIn("last_us = now_us;", seg)
+        self.assertIn('LogCaptureAppend("[UNO] ! @%s （重复调用已忽略）', seg)
+
+    def test_ai_servo_home_uses_stored_value(self):
+        """AI 说「回正」要按已存储的回正角，而不是写死 82°；设置回正角要写 NVS。"""
+        self.assertIn('"self.uno.servo_home"', self.board)
+        self.assertIn('"self.uno.servo_home_set"', self.board)
+        idx = self.board.find('"self.uno.servo_home"')
+        seg = self.board[idx:idx + 700]
+        self.assertIn('"servo-home"', seg)
+        self.assertIn("servo-home-set ", seg)
+        idx = self.board.find('"self.uno.servo_home_set"')
+        seg = self.board[idx:idx + 900]
+        self.assertIn("SetServoHome(", seg, "设置回正角必须走 SetServoHome（写 NVS + 下发）")
+        # 原 self.uno.servo 描述不得再引导 AI 写死 82° 回正
+        self.assertIn("不要用本工具写死 82 度", self.board)
 
 
 class TestBaseSwitchContracts(unittest.TestCase):
@@ -143,8 +203,9 @@ class TestBaseSwitchContracts(unittest.TestCase):
             self.assertIn('"%s"' % d, seg)
         self.assertIn("steps * 100", seg, "AI steps 需换算 duration_ms")
         self.assertIn("10000", seg, "duration_ms 上限 10000")
-        # teji / line_follow 在 car 模式返回不支持
+        # 平移/斜移与 line_follow 在 car 模式返回不支持（特技 1-5 与开关灯 6/7 已支持）
         self.assertIn("当前底座(ESP-NOW 小车)不支持", self.board)
+        self.assertIn("当前底座(Arduino UNO)不支持开灯/关灯", self.board)
 
     def test_home_control_blocks_disabled_car_base(self):
         idx = self.board.find('"self.home.control"')

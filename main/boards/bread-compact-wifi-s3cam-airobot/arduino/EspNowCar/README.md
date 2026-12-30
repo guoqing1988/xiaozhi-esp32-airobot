@@ -10,7 +10,7 @@ ESP8266 两路直流电机小车底座，带 1 个头部云台舵机（语义同
   `@beacon <信道>` 即锁定并跟随；
 - 节点自描述能力（`info`），主控零设备硬编码；网页「机器人控制」页选择「ESP-NOW 小车底座」
   即可用摇杆 / 速度 / 停止 / 舵机 / 回正控制；
-- AI 的 `self.uno.*` 工具跟随当前启用底座自动路由到本车（特技/巡线不支持）；
+- AI 的 `self.uno.*` 工具跟随当前启用底座自动路由到本车（支持 5 个特技动作与开关灯，巡线不支持）；
 - 安全：看门狗 1500ms 无新驱动命令自动停车；失联 3000ms 自动停车并重新扫描；上电默认停。
 
 ## 硬件与接线
@@ -25,13 +25,16 @@ ESP8266 两路直流电机小车底座，带 1 个头部云台舵机（语义同
 | 迷你 L298N | 12V / GND | 电池正 / 电池负（与 ESP8266 共地） | 电机电源；**本板没有 5V 输出口** |
 | 舵机 | 信号（橙/黄） | D4(GPIO2) | **必须 10kΩ 上拉到 3.3V**（见下） |
 | 舵机 | VCC / GND | 独立 5V / GND（与 ESP8266 共地） | 不要直接从板载 3V3 取电 |
+| 灯（单针脚） | 信号 | D7(GPIO13) | 高电平点亮；LED 串限流电阻或接小灯模块，GND 共地 |
 | NodeMCU | VIN(5V) / GND | USB 供电，或电池经独立 5V 降压模块接 VIN / 共地 | **不能从 L298N 取 5V**（无 5V 输出口）；用 USB 供电时 VIN 不用接 |
 
 > **迷你 L298N 没有 ENA/ENB**：IN1~IN4 直接支持 PWM 调速。固件用 `setMotor(speedpin, dirpin, speed)`
-> 每路一根 PWM 脚 + 一根方向脚：
-> - 正转（speed > 0）：方向脚 LOW，PWM 脚 `analogWrite(speed)`；
-> - 反转（speed < 0）：方向脚 HIGH，PWM 脚 `analogWrite(255 + speed)`（低占空比 → 反向导通占比 = |speed|/255）；
-> - 停车（speed == 0）：方向脚 LOW，PWM 脚 0。
+> 两根 IN 脚都支持 PWM：
+> - 正转（speed > 0）：IN2=0，IN1=`analogWrite(speed)`；
+> - 反转（speed < 0）：IN1=0，IN2=`analogWrite(|speed|)`；
+> - 停车（speed == 0）：两脚都 0。
+> 正反转都是「驱动占空比 D + 其余时间悬空」完全对称（旧实现反转时另一脚恒高、非驱动期变刹车，
+> 实测左转/右转速度不一样，不要改回去）。
 > 若某轮转向相反，直接对调该电机 OUT1/OUT2（或 OUT3/OUT4）两根线即可。
 >
 > **为什么 D4(GPIO2) 要加 10kΩ 上拉**：GPIO2 是 ESP8266 启动模式引脚（上电必须为高）。
@@ -53,12 +56,12 @@ ESP8266 两路直流电机小车底座，带 1 个头部云台舵机（语义同
 | 方向 | 报文 | 用途 |
 |---|---|---|
 | 节点→主控 | `@n5 plain` | **明文自声明**：主控据此把本节点 MAC 登记为 `encrypt=false` 对端（ESP8266 解不开加密）；每次收到 beacon 与 `info` 一起重报 |
-| 节点→主控 | `@n5 info 小车底座 drive:forward(spd),back,left,right,stop,speed,read;servo:set(0-180),home,home_set,read` | 能力自描述（报文 ≤200B；每项 spec ≤47B，主控 `kCapSpecLen=48` 会截断超长文案） |
+| 节点→主控 | `@n5 info 小车底座 drive:forward(spd),back,left,right,stop,speed,read;servo:set(0-180),home,home_set,read;stunt:yaotou,shandian,zhuanquan,sxzw,diaotou;light:on,off,read` | 能力自描述（报文 ≤200B；每项 spec ≤47B，主控 `kCapSpecLen=48` 会截断超长文案） |
 | 主控→节点 | `@n5#42 do drive forward 200` | 目标态驱动（带序号信封；回执原样带回 `#42`） |
 | 节点→主控 | `@n5#42 ok drive forward 200` | 执行回执（主控据此销账并写状态缓存） |
 | 主控→节点 | `@n5#43 do servo set 90` | 头部舵机角度 0-180 |
 | 节点→主控 | `@n5#43 ok servo 90` | 回执 |
-| 节点→主控 | `@n5 evt drive forward 200` / `@n5 evt servo 90` | 状态事件（主控推送 web 状态） |
+| 节点→主控 | `@n5 evt drive forward 200` / `@n5 evt servo 90` / `@n5 evt light on` | 状态事件（主控推送 web 状态） |
 | 节点→主控 | `@n5 evt hb 1` | 每 5 秒心跳（刷新在线 + 推动主控补发未确认命令） |
 
 - 上行一律明文广播，每条连发 3 次（间隔 150ms）；同键合并（`evt drive` / `ok drive` 等）。
@@ -75,8 +78,11 @@ ESP8266 两路直流电机小车底座，带 1 个头部云台舵机（语义同
 | `drive` | `read` | 无 | 返回 `forward 200` / `stop` |
 | `servo` | `set` | `0-180` | 转到指定角度 |
 | `servo` | `home` | 无 | 回到回正角（默认 82°，存 EEPROM） |
-| `servo` | `home_set` | `0-180` | 设置回正角并转过去（存 EEPROM） |
+| `servo` | `home_set` | `0-180` | 设置回正角并转过去（存 EEPROM；flash 写入在 loop 中执行，不在 ESP-NOW 回调里） |
 | `servo` | `read` | 无 | 返回当前角度 |
+| `stunt` | `yaotou` / `shandian` / `zhuanquan` / `sxzw` / `diaotou` | 无 | 特技：摇头 / 闪电走位 / 转圈 / 蛇形走位 / 调头（非阻塞时间轴，总时长 ≤3.5s；新驱动命令/失联会打断） |
+| `light` | `on` / `off` | 无 | 开灯 / 关灯（单针脚 D7，高电平点亮） |
+| `light` | `read` | 无 | 返回 `on` / `off` |
 
 **看门狗**：非 `stop` 驱动命令后 **1500ms** 内没有新驱动命令自动停车；主控网页遥控每 250ms
 发一次目标态心跳，AI 单条命令带 `duration_ms`。**失联**：**3000ms** 未收到主控任何报文（含 beacon）
@@ -177,9 +183,9 @@ arduino-cli monitor -p COM17 -c baudrate=115200   # 串口独占，Ctrl+C 退出
 ## 验证步骤
 
 1. 上电串口出现 `[启动] … 节点 5（小车底座）上电`，随后 `[信道] 已锁定主控`；
-2. 主控 `self.home.devices` 出现节点 5「小车底座」，能力 `drive`/`servo`，`online: true`；
+2. 主控 `self.home.devices` 出现节点 5「小车底座」，能力 `drive`/`servo`/`stunt`/`light`，`online: true`；
 3. 网页「机器人控制」页底座选择「ESP-NOW 小车底座」：摇杆前进/后退/左转/右转、速度、停止正常；
 4. 舵机滑块、回正、回正设置生效；重新上电回正角保持；
-5. AI 「前进」/「停下」/「头部舵机转 90 度」生效；AI 说「特技」时提示当前底座不支持；
+5. AI 「前进」/「停下」/「头部舵机转 90 度」/「特技」（1-5）/「开灯」「关灯」生效；AI 说「巡线」时提示当前底座不支持；
 6. 松开摇杆 1.5 秒内停车；拔主控电 3 秒内停车；切回 UNO 底座时小车立即停车；
 7. 主控重启 / 换路由器信道后节点自动重锁并重报 `plain`+`info`。

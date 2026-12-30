@@ -46,8 +46,9 @@
 //       失败通过返回值/上层工具文本/链路回调表达（见 AGENTS.md 与本板 README）。
 class EspNowHome {
 public:
-    // 上行回调：kind = "say"（播报请求，已去重）| "evt"（状态上报，已去重）。
-    // 状态缓存由本层维护，回调只用于"需要动作"的场景（当前即播报）。
+    // 上行回调：kind = "say"（播报请求，已去重）| "evt"（状态上报，已去重）|
+    // "online"（节点首次上线或离线 15s 后重新上线，仅 info 报文触发）。
+    // 状态缓存由本层维护，回调只用于"需要动作"的场景（当前即播报/上线同步）。
     // 在 WiFi 任务上下文调用，实现方须用 Application::Schedule 切回主任务。
     using EventCallback = std::function<void(int node_id, const std::string& kind,
                                              const std::string& name, const std::string& arg,
@@ -138,6 +139,8 @@ private:
         int cap_count = 0;
         char state[kStateLen] = {0};    // 通用 key=value 缓存（light=... / dist=... / err=...）
         int64_t last_seen_ms = 0;
+        int64_t last_info_ms = 0;       // 上次收到 info 的时刻（判断节点是否刚上线/离线重连，
+                                        // 不受 plain/hb 等其他报文刷新 last_seen 干扰）
         bool info_seen = false;         // 是否已收到能力描述（决定 devices 里能否给出能力）
         bool plain = false;             // ESP8266 等不支持 ESP-NOW 加密的节点：明文对端
         bool peer_registered = false;   // 是否已登记单播 peer（明文/加密）

@@ -742,10 +742,20 @@ void EspNowHome::HandleRecv(const uint8_t* src_mac, const uint8_t* data, int len
         }
     }
 
-    // 能力自描述：幂等覆盖，不去重（节点每次收到 beacon 都会重报）、不回调（无需业务动作）
+    // 能力自描述：幂等覆盖，不去重（节点每次收到 beacon 都会重报）。
+    // 仅在节点首次出现或离线（>= kOfflineMs）后重新上线时回调 kind="online"（供业务方
+    // 做上线初始化，如给小车补发 NVS 里的回正角）；稳态每秒重报 info 不回调。
     if (strncmp(body, "info ", 5) == 0) {
+        bool came_online = false;
         if (dev != nullptr) {
+            // 单独用 last_info_ms 判定（不能用 last_seen_ms：plain/hb 也会刷新它，
+            // 节点重连时先到的 plain 会把离线间隔抹掉，导致漏发 online 事件）
+            came_online = (dev->last_info_ms == 0) || (now - dev->last_info_ms) >= kOfflineMs;
+            dev->last_info_ms = now;
             HandleInfo(*dev, body + 5);
+        }
+        if (dev != nullptr && came_online && callback_) {
+            callback_(node_id, "online", dev->name, std::string(), now);
         }
         return;
     }

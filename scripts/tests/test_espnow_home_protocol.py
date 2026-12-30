@@ -1076,8 +1076,11 @@ class TestSourceContracts(unittest.TestCase):
             self.assertIn(need, self.h, "espnow_home.h 缺少 %s" % need)
 
     def test_registry_entry_has_expected_fields(self):
-        for need in ("info_seen", "cap_count", "last_seen_ms"):
+        for need in ("info_seen", "cap_count", "last_seen_ms", "last_info_ms"):
             self.assertIn(need, self.h, "注册表项缺少字段 %s" % need)
+        # info 首次/离线重连回调 online，稳态每秒重报不能重复触发
+        self.assertIn('callback_(node_id, "online"', self.cc)
+        self.assertIn("dev->last_info_ms", self.cc)
 
     def test_callback_carries_kind(self):
         """回调必须带 kind，板级才能区分"播报"与"状态"。"""

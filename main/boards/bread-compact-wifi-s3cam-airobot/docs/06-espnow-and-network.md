@@ -150,7 +150,8 @@ ESP8266 的 ESP-NOW **不支持 PMK/LMK 加密**，只能明文。为此主控�
 - `kMaxNodes` 从 4 扩到 **6**（节点 1~4 为现有居家节点，**5 = ESP-NOW 小车底座**）。
 
 小车固件在 [arduino/EspNowCar/](../arduino/EspNowCar/)（ESP8266 + L298N 两路电机 + 头部云台舵机）：
-能力 `drive`（forward/back/left/right/stop/speed/read）与 `servo`（set/home/home_set/read），
+能力 `drive`（forward/back/left/right/stop/speed/read）、`servo`（set/home/home_set/read）、
+`stunt`（yaotou/shandian/zhuanquan/sxzw/diaotou）与 `light`（on/off/read，单针脚灯 D7），
 协议（`@beacon` 锁信道、`info` 能力自描述、`do`/`ok#seq`、`evt hb 1` 心跳）与 ESP32 节点同构。
 
 **底座切换（同一时刻只启用一个底座）**：
@@ -161,7 +162,14 @@ ESP8266 的 ESP-NOW **不支持 PMK/LMK 加密**，只能明文。为此主控�
   小车把 `drive-forward-180` → `do drive forward 180`、`servo-90` → `do servo set 90`、
   `drive-stop` → `do drive stop` 等翻译后经 ESP-NOW 下发节点 5。
 - 切到小车时 web 禁用 UNO 诊断按钮（检测 Arduino 连接 / 测试舵机角度）；摇杆、速度、停止、
-  舵机滑块、回正照常。特技 `self.uno.teji` / 巡线 `self.uno.line_follow` 在小车底座返回不支持。
+  舵机滑块、回正照常。特技 `self.uno.teji`（1-5 映射 `do stunt`，6/7 开关灯映射 `do light on/off`，
+  开关灯仅小车底座支持，UNO 底座会返回不支持）在小车底座可用；巡线 `self.uno.line_follow` 返回不支持。
+- 回正值以主控 NVS 为准：web 设置时写 NVS 并（car 模式下切回主任务）下发 `do servo home_set`；
+  节点首次上线或离线 15s 后重连（`info` → 板级 `online` 事件）时自动补发一次，
+  保证车端 EEPROM 同步（补发会顺带把头部转到回正角）；车端收到 `home_set` 只置位，
+  值变化时才写 EEPROM（写入在 `loop()` 中执行，值不变不写 flash）。
+- AI 说「回正」走 `self.uno.servo_home`（下发 `servo-home`），按下位机存储的回正角转动，
+  而不是写死 82°；设置回正角走 `self.uno.servo_home_set`（写 NVS 并同步到车端 EEPROM）。
 - `self.home.control` 对节点 5 在未启用小车底座时返回“未启用小车底座”提示，避免绕过启用项。
 - 小车安全：非 stop 驱动命令 1500ms 无新命令自动停车（web 4Hz 心跳保持；AI 命令带 duration）；
   3000ms 未收到主控任何报文停车并回 hop；上电默认停。

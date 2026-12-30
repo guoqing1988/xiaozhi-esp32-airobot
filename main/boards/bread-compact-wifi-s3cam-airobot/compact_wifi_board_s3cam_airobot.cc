@@ -1155,6 +1155,15 @@ private:
         Settings settings("servo", true);
         settings.SetInt("home", value);
         std::string cmd = "servo-home-set " + std::to_string(value);
+        if (base_.Active() == BaseKind::kCar) {
+            // web 回调在 httpd 任务：不能直接操作 ESP-NOW 传输层（非线程安全），
+            // 切回主任务下发；节点当前不在线也不报错——NVS 已存，节点上线（online 事件）
+            // 时主控会自动补发，保证车端 EEPROM 与主控 NVS 最终一致。
+            if (espnow_home_ != nullptr && espnow_home_->HasNode(BaseRouter::kCarNodeId)) {
+                Application::GetInstance().Schedule([this, cmd]() { base_.Send(cmd, false); });
+            }
+            return "{\"ok\":true,\"msg\":\"已保存，小车上线后自动同步\"}";
+        }
         std::string msg = SendBaseCommand(cmd, false);
         if (msg.find("失败") != std::string::npos) {
             return std::string("{\"ok\":false,\"error\":\"") + msg + "\"}";
@@ -1276,7 +1285,8 @@ private:
 
         mcp_server.AddTool(
             "self.uno.servo",
-            "头部舵机控制，调用一次即转到指定角度。180度舵机，回正角度为82，大于82向左转，小于82向右转。degree: 0-180",
+            "头部舵机控制，调用一次即转到指定角度。180度舵机，大于回正角向左转，小于回正角向右转。"
+            "注意：回正请调用 self.uno.servo_home（按已存储的回正角），不要用本工具写死 82 度。degree: 0-180",
             PropertyList({Property("degree", kPropertyTypeInteger, 82, 0, 180)}),
             [this](const PropertyList& properties) -> ReturnValue {
                 int degree = properties["degree"].value<int>();
@@ -1286,14 +1296,45 @@ private:
             });
 
         mcp_server.AddTool(
+            "self.uno.servo_home",
+            "头部舵机回正：转到设备已存储的回正角度（不是固定 82 度）。"
+            "用户说“回正/头回正”时调用本工具，调用一次即可、无需重复调用。",
+            PropertyList(),
+            [this](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                if (base_.Active() == BaseKind::kCar) {
+                    // 小车按主控 NVS 的权威回正角回正（同时校准车端 EEPROM）
+                    return SendBaseCommand("servo-home-set " + std::to_string(GetServoHomeValue()), false);
+                }
+                return SendBaseCommand("servo-home");
+            });
+
+        mcp_server.AddTool(
+            "self.uno.servo_home_set",
+            "设置头部舵机回正角度（0-180）并立即转到该角度；值存入设备 NVS/EEPROM，断电保留。"
+            "用户说“把回正角度设为 XX / 设置回正角”时调用，调用一次即可、无需重复调用。",
+            PropertyList({Property("degree", kPropertyTypeInteger, 82, 0, 180)}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                int degree = properties["degree"].value<int>();
+                if (degree < 0) degree = 0;
+                if (degree > 180) degree = 180;
+                std::string r = SetServoHome(degree);
+                if (r.find("\"ok\":true") != std::string::npos) {
+                    return std::string("回正角度已设为 ") + std::to_string(degree) +
+                           " 并已同步到当前底座，调用一次即可、无需重复调用。";
+                }
+                return std::string("设置回正角度失败：") + r;
+            });
+
+        mcp_server.AddTool(
             "self.uno.teji",
-            "执行特技，提交后无需等待、查询或重复调用，请继续处理用户请求。action: 1摇头 2闪电走位 3转圈 4蛇形走位 5调头 6开灯 7关灯",
+            "执行特技，提交后无需等待、查询或重复调用，请继续处理用户请求。action: 1摇头 2闪电走位 3转圈 4蛇形走位 5调头 6开灯 7关灯（开关灯仅 ESP-NOW 小车底座支持）",
             PropertyList({Property("action", kPropertyTypeInteger, 1)}),
             [this](const PropertyList& properties) -> ReturnValue {
-                if (base_.Active() == BaseKind::kCar) {
-                    return std::string("当前底座(ESP-NOW 小车)不支持特技动作");
-                }
                 int action = properties["action"].value<int>();
+                if (base_.Active() == BaseKind::kUno && (action == 6 || action == 7)) {
+                    return std::string("当前底座(Arduino UNO)不支持开灯/关灯，请先切到 ESP-NOW 小车底座");
+                }
                 const char* action_str = nullptr;
                 switch (action) {
                     case 1: action_str = "yaotou"; break;
@@ -1307,7 +1348,7 @@ private:
                 }
                 char cmd[32];
                 snprintf(cmd, sizeof(cmd), "tj-%s", action_str);
-                return SendUartMessage(cmd);
+                return SendBaseCommand(cmd);
             });
 
         mcp_server.AddTool(
@@ -1822,6 +1863,12 @@ private:
                 dingtalk_->NotifyEvent(espnow_home_ ? espnow_home_->NodeName(node_id) : nullptr,
                                        ev.c_str(), EventValue(node_id, arg.c_str()));
             }
+        }
+        // 小车刚上线（首次 info 或离线 15s 后重新上线）：补发主控 NVS 里的回正角，
+        // 否则车端 EEPROM 会停在旧值（开机 ApplyServoHome 时节点还没登记，发不出去）。
+        if (kind == "online" && node_id == BaseRouter::kCarNodeId &&
+            base_.Active() == BaseKind::kCar) {
+            SendBaseCommand("servo-home-set " + std::to_string(GetServoHomeValue()), false);
         }
         // 小车底座的 evt（drive/servo）状态上报：推送 web 状态（已在主任务上下文）
         if (node_id == BaseRouter::kCarNodeId && base_.Active() == BaseKind::kCar) {
